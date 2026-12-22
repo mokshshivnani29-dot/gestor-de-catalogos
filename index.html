@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#F6F1E7">
+<title>Nathsiv · Gestor de catálogos</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="mark">N</div>
+    <div><div class="b1">Nathsiv</div><div class="b2">Gestor de catálogos</div></div>
+  </div>
+  <nav class="tabs" id="tabs">
+    <button data-tab="cat" class="on"><svg viewBox="0 0 24 24"><path d="M4 4h7v16H4zM13 4h7v16h-7z"/></svg><span>Catálogos</span></button>
+    <button data-tab="prod"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>Productos</span></button>
+    <button data-tab="imp"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v3h16v-3"/></svg><span>Importar</span></button>
+    <button data-tab="rev"><svg viewBox="0 0 24 24"><path d="M5 12l4 4L19 6"/></svg><span>Revisión</span><b class="pill" id="revCount" hidden>0</b></button>
+    <button data-tab="hist"><svg viewBox="0 0 24 24"><path d="M12 7v5l3 2M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5"/></svg><span>Historial</span></button>
+    <button data-tab="set"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>Ajustes</span></button>
+  </nav>
+</header>
+
+<main>
+  <!-- CATÁLOGOS -->
+  <section id="tab-cat" class="tab on">
+    <div class="hero">
+      <h1>Catálogos</h1>
+      <p class="muted" id="verLine">Cargando base maestra…</p>
+    </div>
+    <div class="cards" id="catCards"></div>
+    <div class="row gap">
+      <button class="btn bronze" id="dlAll">Descargar los tres</button>
+      <span class="muted small" id="dlNote">Los PDF se generan en este dispositivo con las fotos a calidad original. Compatibles con Adobe Acrobat.</span>
+    </div>
+    <div class="progress" id="prog" hidden><div class="pbar"><i id="pbarI"></i></div><span id="progTxt"></span></div>
+  </section>
+
+  <!-- PRODUCTOS -->
+  <section id="tab-prod" class="tab">
+    <div class="toolbar">
+      <input type="search" id="q" placeholder="Buscar por código, nº, descripción, marca, EAN…" autocomplete="off">
+      <select id="fCat"><option value="">Todas las categorías</option></select>
+      <select id="fIn"><option value="">Todos los catálogos</option><option value="C">General + Novedades</option><option value="G">General</option><option value="N">Novedades</option></select>
+      <button class="btn bronze" id="newProd">+ Nuevo artículo</button>
+    </div>
+    <div class="selbar" id="selbar" hidden>
+      <span id="selN">0 seleccionados</span>
+      <button class="btn ghost" id="selEdit">Editar en bloque</button>
+      <button class="btn ghost" id="selCats">Catálogos…</button>
+      <button class="btn danger" id="selDel">Eliminar…</button>
+      <button class="btn link" id="selClear">Quitar selección</button>
+    </div>
+    <div class="plist" id="plist"></div>
+    <div class="more"><button class="btn ghost" id="moreBtn" hidden>Mostrar más</button></div>
+  </section>
+
+  <!-- IMPORTAR -->
+  <section id="tab-imp" class="tab">
+    <div class="hero"><h1>Importar artículos</h1><p class="muted">PDF, Excel, Word o fotos. Revisas cada artículo antes de que llegue a los catálogos.</p></div>
+    <label class="drop" id="drop">
+      <input type="file" id="fileIn" multiple accept=".pdf,.xlsx,.xls,.csv,.docx,image/*">
+      <div class="dropin">
+        <svg viewBox="0 0 24 24"><path d="M12 16V4m0 0l-4 4m4-4l4 4M4 16v4h16v-4"/></svg>
+        <b>Arrastra aquí los archivos</b><span>o pulsa para elegirlos · PDF · Excel · Word · JPG/PNG</span>
+      </div>
+    </label>
+    <div class="row gap wrap"><button class="btn ghost" id="manualBtn">Añadir manualmente</button><span class="muted small">Las fotos cuyo nombre coincide con un código se asignan a ese artículo.</span></div>
+    <div id="stage"></div>
+  </section>
+
+  <!-- REVISIÓN -->
+  <section id="tab-rev" class="tab">
+    <div class="hero"><h1>Revisión</h1><p class="muted">Nada cambia en los catálogos hasta que confirmes aquí.</p></div>
+    <div id="revBody"></div>
+  </section>
+
+  <!-- HISTORIAL -->
+  <section id="tab-hist" class="tab">
+    <div class="hero"><h1>Historial de versiones</h1><p class="muted">Cada confirmación crea una versión. Puedes volver a cualquiera.</p></div>
+    <div class="row gap wrap">
+      <button class="btn ghost" id="undoBtn">Deshacer último cambio</button>
+      <button class="btn ghost" id="expBtn">Exportar copia</button>
+      <label class="btn ghost">Importar copia<input type="file" id="impBk" accept=".nathsiv,.json,.zip" hidden></label>
+    </div>
+    <div id="histList"></div>
+  </section>
+
+  <!-- AJUSTES -->
+  <section id="tab-set" class="tab">
+    <div class="hero"><h1>Ajustes</h1></div>
+    <div class="panel">
+      <h3>Numeración de artículos nuevos</h3>
+      <label class="radio"><input type="radio" name="numMode" value="keep" checked> Mantener todos los números y dar al nuevo el siguiente número libre <span class="muted">(los pedidos existentes siguen valiendo)</span></label>
+      <label class="radio"><input type="radio" name="numMode" value="renum"> Renumerar de forma consecutiva al confirmar <span class="muted">(mismo número en los tres catálogos)</span></label>
+    </div>
+    <div class="panel">
+      <h3>Nombres de archivo</h3>
+      <div class="grid2">
+        <label>General + Novedades<input id="nmC"></label>
+        <label>General<input id="nmG"></label>
+        <label>Novedades<input id="nmN"></label>
+        <label>Fecha<input id="nmDate" placeholder="automática (hoy)"></label>
+      </div>
+    </div>
+    <div class="panel">
+      <h3>Datos del dispositivo</h3>
+      <p class="muted small" id="storeInfo"></p>
+      <div class="row gap wrap"><button class="btn ghost" id="preload">Descargar fotos para usar sin conexión</button><button class="btn danger" id="resetAll">Borrar cambios de este dispositivo</button></div>
+    </div>
+  </section>
+</main>
+
+<div class="modal" id="modal" hidden><div class="mbox" id="mbox"></div></div>
+<div class="toast" id="toast" hidden></div>
+
+<script src="vendor/pdf-lib.min.js"></script>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
