@@ -1,7 +1,7 @@
 /* Nathsiv · Gestor de catálogos — aplicación */
 'use strict';
 (function () {
-const APP_VER = '1.1.0';
+const APP_VER = '1.2.0';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -324,11 +324,34 @@ function renderCats() {
       <div class="meta"><div><b>${info.count}</b>páginas</div><div><b>${n}</b>artículos</div><div><b>${info.changed}</b>páginas regeneradas</div></div>
       <div class="small muted">${esc(fileName(k))}</div>
       ${pend ? `<div class="chip warn">${pend} cambio(s) pendientes de revisión</div>` : ''}
-      <div class="acts"><button class="btn bronze" data-dl="${k}">Descargar PDF</button><button class="btn ghost" data-pv="${k}">Vista previa</button></div>
+      <div class="acts"><button class="btn bronze" data-book="${k}">Abrir en modo libro</button><button class="btn ghost" data-dl="${k}">Descargar PDF</button></div>
     </div>`);
   }
   $$('[data-dl]', box).forEach(b => b.onclick = () => download([b.dataset.dl]));
   $$('[data-pv]', box).forEach(b => b.onclick = () => previewCat(b.dataset.pv));
+  $$('[data-book]', box).forEach(b => b.onclick = () => openBook(b.dataset.book));
+}
+/* ---------- modo libro ---------- */
+function bookVersions() {
+  const out = [{ id: 'cur', label: CUR ? 'Versión actual' : 'Versión actual (original)' }];
+  if (diffState().count) out.push({ id: 'draft', label: 'Con cambios sin guardar' });
+  if (CUR) out.push({ id: 'base', label: 'Original ' + BASE.date });
+  VERS.slice().reverse().forEach(v => { if (v.id !== CUR) out.push({ id: v.id, label: fmtDT(v.ts) + ' · ' + v.label.slice(0, 40) }); });
+  return out;
+}
+function prodsForVersion(id) {
+  if (id === 'draft') return prodsOf(D);
+  if (id === 'base') return BASE.products.slice();
+  const v = VERS.find(x => x.id === id);
+  if (v && id !== 'cur') return prodsOf(stateFrom(v.order, v.mods));
+  return prodsOf(S);
+}
+function openBook(k, verId, page) {
+  verId = verId || 'cur';
+  NSViewer.open({
+    key: k, db: BASE, prods: prodsForVersion(verId), asset, pdfjs, title: KNAME[k], versions: bookVersions(), verId, page: page || 0,
+    onVersion: (id, p) => openBook(k, id, p)
+  });
 }
 let busy = false;
 async function download(keys) {
@@ -1388,6 +1411,6 @@ function bindPhotoHistory(root) {
   });
 }
 
-window.__APP = { addFotos, applyFotos, get FOTOS() { return FOTOS; }, commitVersion, matchPhotoName, get S() { return S; }, get D() { return D; }, get LOG() { return LOG; }, BASE: () => BASE, addProduct, editProduct, removeFrom, addWithChecks, findDups, diffState, checks, confirmDraft, restore, undo, asset, renumber, prodsOf, handleFiles, applyStage, get STAGE() { return STAGE; }, saveDraft, buildIndex, placeIndex, VERS: () => VERS };
+window.__APP = { openBook, addFotos, applyFotos, get FOTOS() { return FOTOS; }, commitVersion, matchPhotoName, get S() { return S; }, get D() { return D; }, get LOG() { return LOG; }, BASE: () => BASE, addProduct, editProduct, removeFrom, addWithChecks, findDups, diffState, checks, confirmDraft, restore, undo, asset, renumber, prodsOf, handleFiles, applyStage, get STAGE() { return STAGE; }, saveDraft, buildIndex, placeIndex, VERS: () => VERS };
 init().catch(e => { console.error(e); $('#verLine').textContent = 'Error al cargar: ' + e.message; });
 })();

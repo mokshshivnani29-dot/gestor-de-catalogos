@@ -1,5 +1,5 @@
-const V='nsv-shell-1.1.0';
-const SHELL=['./','index.html','app.css','app.js','engine.js','manifest.json','icon.svg','vendor/pdf-lib.min.js'];
+const V='nsv-shell-1.2.0';
+const SHELL=['./','index.html','app.css','app.js','engine.js','viewer.js','manifest.json','icon.svg','vendor/pdf-lib.min.js'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(V).then(c=>c.addAll(SHELL)).then(()=>self.skipWaiting()))});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k.startsWith('nsv-shell')&&k!==V).map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});
 self.addEventListener('fetch',e=>{

@@ -469,6 +469,29 @@
     let idxPage = null;
     const outline = []; let curCat = null; const secSeen = new Set();
     const catFirstPage = new Map();
+    // categorías y secciones (para el índice y los marcadores)
+    const cats = [];
+    if (key !== 'N') {
+      layout.forEach((L, i) => {
+        if (L.kind === 's' && cats.length) { const sec = db.plans[key][L.orig] ? db.plans[key][L.orig].sec : null; if (sec) cats[cats.length - 1].kids.push({ t: sec, pi: i }); return; }
+        if (L.kind !== 'r') return;
+        const items = L.items.slice().sort((a, b) => a.y - b.y);
+        for (let j = 0; j < items.length; j++) {
+          const it = items[j];
+          const rowP = it.p || (items.slice(j + 1).find(x => x.p) || {}).p;
+          if (rowP && rowP.cat && rowP.cat !== curCat) {
+            curCat = rowP.cat;
+            let ci = i; if (i > 0 && layout[i - 1].kind === 's') ci = i - 1;
+            cats.push({ t: curCat, pi: ci, pg: ci + 1, kids: [] });
+          }
+          if (it.h != null && cats.length) {
+            const c = cats[cats.length - 1]; const k = c.t + '|' + it.h;
+            if (!secSeen.has(k)) { secSeen.add(k); c.kids.push({ t: it.h, pi: i }); }
+          }
+        }
+      });
+    }
+    let idxLinks = null;
     let pnum = 0;
     for (let i = 0; i < layout.length; i++) {
       const L = layout[i]; pnum++;
@@ -483,7 +506,7 @@
         continue;
       }
       const page = doc.addPage([PW, PH]); L.page = page;
-      if (L.kind === 'idx') { idxPage = page; footer(page, F, pnum); continue; }
+      if (L.kind === 'idx') { idxPage = page; footer(page, F, pnum); if (key !== 'N') idxLinks = drawIndex(page, F, cats, null); continue; }
       if (key === 'N') {
         for (const it of L.items) { if (it.p) await drawRowN(ctx, page, it.p, it.y); }
         continue;
@@ -495,36 +518,13 @@
       }
       footer(page, F, pnum);
     }
-    // marcadores: categorías (página divisoria anterior) y secciones
+    // marcadores y enlaces del índice (solo en el PDF completo)
     if (key !== 'N' && !opts.only) {
-      const cats = [];
-      layout.forEach((L, i) => {
-        if (L.kind === 's' && L.sec && cats.length) { cats[cats.length - 1].kids.push({ t: L.sec, page: L.page }); return; }
-        if (L.kind !== 'r') return;
-        const items = L.items.slice().sort((a, b) => a.y - b.y);
-        for (let j = 0; j < items.length; j++) {
-          const it = items[j];
-          const rowP = it.p || (items.slice(j + 1).find(x => x.p) || {}).p;
-          if (rowP && rowP.cat && rowP.cat !== curCat) {
-            curCat = rowP.cat;
-            let ci = i; if (i > 0 && layout[i - 1].kind === 's') ci = i - 1;
-            cats.push({ t: curCat, page: layout[ci].page, pg: ci + 1, kids: [] });
-          }
-          if (it.h != null && cats.length) {
-            const c = cats[cats.length - 1];
-            const k = c.t + '|' + it.h;
-            if (!secSeen.has(k)) { secSeen.add(k); c.kids.push({ t: it.h, page: L.page }); }
-          }
-        }
-      });
-      // la primera cabecera puede llegar antes de detectar la categoría
-      if (idxPage) {
-        const links = drawIndex(idxPage, F, cats, null);
-        links.forEach((l, k) => addLink(doc, idxPage, 55, l.y - 2, 540, l.y + 22, cats[k].page));
-      }
+      const P = i => layout[i].page;
+      if (idxPage) { const links = idxLinks || []; links.forEach((l, k) => addLink(doc, idxPage, 55, l.y - 2, 540, l.y + 22, P(cats[k].pi))); }
       const tree = [];
       if (idxPage) tree.push({ t: 'INDICE', page: idxPage });
-      cats.forEach(c => tree.push({ t: c.t, page: c.page, kids: c.kids }));
+      cats.forEach(c => tree.push({ t: c.t, page: P(c.pi), kids: c.kids.map(x => ({ t: x.t, page: P(x.pi) })) }));
       addOutline(doc, tree);
     }
     doc.setTitle(opts.title || db.names[key]); doc.setAuthor('Nathsiv Trade S.L.'); doc.setCreator('Nathsiv · Gestor de catálogos'); doc.setProducer('Nathsiv · Gestor de catálogos');
