@@ -20,6 +20,7 @@
     <button data-tab="cat" class="on"><svg viewBox="0 0 24 24"><path d="M4 4h7v16H4zM13 4h7v16h-7z"/></svg><span>Catálogos</span></button>
     <button data-tab="prod"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>Productos</span></button>
     <button data-tab="imp"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v3h16v-3"/></svg><span>Importar</span></button>
+    <button data-tab="foto"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2"/><path d="M21 17l-5-5-8 7"/></svg><span>Fotos</span></button>
     <button data-tab="rev"><svg viewBox="0 0 24 24"><path d="M5 12l4 4L19 6"/></svg><span>Revisión</span><b class="pill" id="revCount" hidden>0</b></button>
     <button data-tab="hist"><svg viewBox="0 0 24 24"><path d="M12 7v5l3 2M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5"/></svg><span>Historial</span></button>
     <button data-tab="set"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>Ajustes</span></button>
@@ -72,6 +73,20 @@
     </label>
     <div class="row gap wrap"><button class="btn ghost" id="manualBtn">Añadir manualmente</button><span class="muted small">Las fotos cuyo nombre coincide con un código se asignan a ese artículo.</span></div>
     <div id="stage"></div>
+  </section>
+
+  <!-- ACTUALIZAR FOTOGRAFÍAS -->
+  <section id="tab-foto" class="tab">
+    <div class="hero"><h1>Actualizar fotografías</h1><p class="muted">Sube fotos nuevas y se asocian a los artículos por modelo, referencia (EAN) o número. Solo cambia la foto: número, precio, descripción y posición se mantienen.</p></div>
+    <label class="drop" id="fdrop">
+      <input type="file" id="fotoIn" multiple accept="image/*">
+      <div class="dropin">
+        <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2"/><path d="M21 17l-5-5-8 7"/></svg>
+        <b>Arrastra aquí las fotografías</b><span>Nombra cada archivo con el modelo, la referencia o el nº (p. ej. PH-TAR1509.jpg, 8712581234567.png, 801.jpg)</span>
+      </div>
+    </label>
+    <div id="fotoBulk"></div>
+    <div id="fotoList"></div>
   </section>
 
   <!-- REVISIÓN -->

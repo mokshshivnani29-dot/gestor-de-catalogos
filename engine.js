@@ -230,6 +230,8 @@
     })();
     ctx.imgs.set(k, pr); return pr;
   }
+  // foto sustituida: primero la propia del catálogo (phC / phG / phN), después la común
+  function photoFor(ctx, p) { return (ctx.key && p['ph' + ctx.key]) || p.photoNew || null; }
   function logoFile(ctx, p) { if (!p.logo) return null; if (p.logo.startsWith('u/')) return p.logo; return ctx.db.logos[p.logo] ? p.logo + '.' + ctx.db.logos[p.logo] : null; }
   function fitIn(iw, ih, bx, by, bw, bh) { const s = Math.min(bw / iw, bh / ih); const w = iw * s, h = ih * s; return [bx + (bw - w) / 2, by + (bh - h) / 2, w, h]; }
   function drawImg(page, im, x, y, w, h) { page.drawImage(im, { x: x, y: PH - y - h, width: w, height: h }); }
@@ -267,9 +269,10 @@
       if (p.nov) novedadBox(page, F, X, Y, p, L);
       if (L.dot) page.drawCircle({ x: X + L.dot[0], y: PH - Y - L.dot[1], size: L.dot[2], color: C_.dot });
       // foto
-      const ph = await img(ctx, p.photoNew || p.photo, 'photos');
+      const pf = photoFor(ctx, p);
+      const ph = await img(ctx, pf || p.photo, 'photos');
       if (ph) {
-        if (p.photoNew || !L.ph) { const cw = (half ? g.cols[1] : g.cols[1]) - 3; const f = fitIn(ph.width, ph.height, X + 3, Y + 3, cw - 2, h - 9); drawImg(page, ph, ...f); }
+        if (pf || !L.ph) { const cw = (half ? g.cols[1] : g.cols[1]) - 3; const f = fitIn(ph.width, ph.height, X + 3, Y + 3, cw - 2, h - 9); drawImg(page, ph, ...f); }
         else drawImg(page, ph, X + L.ph[0], Y + L.ph[1], L.ph[2], L.ph[3]);
       }
       const lg = await img(ctx, logoFile(ctx, p), 'logos');
@@ -298,7 +301,7 @@
     const S = half ? { code: 11.75, desc: 8.41, dsp: 10.12, ean: 8.4, caja: 8.4, price: 13.2, psp: 15 } : { code: 14, desc: 13.9, dsp: 16.08, ean: 13.9, caja: 13.9, price: 22.4, psp: 26 };
     const cx = k => X + (c[k] + c[k + 1]) / 2;
     // foto
-    const ph = await img(ctx, p.photoNew || p.photo, 'photos');
+    const ph = await img(ctx, photoFor(ctx, p) || p.photo, 'photos');
     if (ph) { const f = fitIn(ph.width, ph.height, X + 3, Y + 3, c[1] - 6, h - 9); drawImg(page, ph, ...f); }
     // códigos
     const codes = (p.codes || []).filter(x => x.t);
@@ -354,9 +357,10 @@
       const NL = p.NL, h = NL.h;
       const sk = await img(ctx, NL.skin, 'nskin');
       if (sk) drawImg(page, sk, 0, Y, PW, h);
-      if (p.photoNew) {
+      const pfN = photoFor(ctx, p);
+      if (pfN) {
         rect(page, 8.25, Y + 2.5, 195.5, h - 5, C_.white);
-        const ph = await img(ctx, p.photoNew, 'photos');
+        const ph = await img(ctx, pfN, 'photos');
         if (ph) drawImg(page, ph, ...fitIn(ph.width, ph.height, 10, Y + 4, 192, h - 8));
       } else if (NL.ov) {
         const ov = await img(ctx, NL.ov.f, 'photos');
@@ -372,7 +376,7 @@
     line(page, N_V[0], y, N_V[5], y, 1, C_.black); line(page, N_V[0], y + h, N_V[5], y + h, 1, C_.black);
     for (const x of N_V) line(page, x, y, x, y + h, 1, C_.black);
     const cx = k => (N_V[k] + N_V[k + 1]) / 2;
-    const nf = p.photoNew || (p.NL && p.NL.ov && p.NL.ov.ppp > (p.ppp || 0) ? p.NL.ov.f : p.photo);
+    const nf = photoFor(ctx, p) || (p.NL && p.NL.ov && p.NL.ov.ppp > (p.ppp || 0) ? p.NL.ov.f : p.photo);
     const ph = await img(ctx, nf, 'photos');
     if (ph) drawImg(page, ph, ...fitIn(ph.width, ph.height, N_V[0] + 4, y + 18, N_V[1] - N_V[0] - 8, h - 22));
     let yy = y + 30;
@@ -460,7 +464,7 @@
     const layout = opts.layout || paginate(key, db, prods);
     const doc = await PDFDocument.create();
     const F = { R: await doc.embedFont(StandardFonts.Helvetica), B: await doc.embedFont(StandardFonts.HelveticaBold) };
-    const ctx = { doc, F, db, asset, imgs: new Map(), warn: [] };
+    const ctx = { doc, F, db, asset, imgs: new Map(), warn: [], key };
     const staticCache = new Map();
     let idxPage = null;
     const outline = []; let curCat = null; const secSeen = new Set();

@@ -1,7 +1,7 @@
 /* Nathsiv · Gestor de catálogos — aplicación */
 'use strict';
 (function () {
-const APP_VER = '1.0.0';
+const APP_VER = '1.1.0';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -279,6 +279,11 @@ function initUI() {
   drop.addEventListener('drop', ev => handleFiles(Array.from(ev.dataTransfer.files)));
   $('#fileIn').onchange = ev => { handleFiles(Array.from(ev.target.files)); ev.target.value = ''; };
   $('#undoBtn').onclick = undo;
+  $('#fotoIn').onchange = ev => { addFotos(Array.from(ev.target.files)); ev.target.value = ''; };
+  const fd = $('#fdrop');
+  ['dragenter', 'dragover'].forEach(e => fd.addEventListener(e, ev => { ev.preventDefault(); fd.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach(e => fd.addEventListener(e, ev => { ev.preventDefault(); fd.classList.remove('over'); }));
+  fd.addEventListener('drop', ev => addFotos(Array.from(ev.dataTransfer.files)));
   $('#expBtn').onclick = exportBackup;
   $('#impBk').onchange = ev => { if (ev.target.files[0]) importBackup(ev.target.files[0]); ev.target.value = ''; };
   $$('input[name=numMode]').forEach(r => { r.checked = r.value === SET.numMode; r.onchange = () => { SET.numMode = r.value; saveSettings(); }; });
@@ -293,7 +298,7 @@ function initUI() {
 function go(tab) {
   $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   $$('.tab').forEach(t => t.classList.toggle('on', t.id === 'tab-' + tab));
-  if (tab === 'rev') renderReview(); if (tab === 'hist') renderHistory(); if (tab === 'prod') renderProducts(); if (tab === 'cat') renderCats(); if (tab === 'set') renderSettings();
+  if (tab === 'rev') renderReview(); if (tab === 'hist') renderHistory(); if (tab === 'prod') renderProducts(); if (tab === 'cat') renderCats(); if (tab === 'set') renderSettings(); if (tab === 'foto') renderFotos();
   window.scrollTo(0, 0);
 }
 function debounce(f, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => f(...a), ms); }; }
@@ -511,6 +516,7 @@ async function openEditor(id, cand, onSave) {
       ean: p.ean.map(e => String(e).trim()).filter(Boolean), prices: p.prices.map(normPrice).filter(Boolean), nov: $('#edNov').checked, dot: $('#edDot').checked, logo: p.logo, photoNew: p.photoNew || null, ppp: p.ppp
     };
     if (out.caja && /^\d+$/.test(out.caja)) out.caja = 'CAJA ' + out.caja;
+    if (!isNew && out.photoNew && out.photoNew !== p0.photoNew) { out.phC = null; out.phG = null; out.phN = null; }
     if (!out.codes.length) return toast('Falta el código del modelo');
     if (onSave) { closeModal(); onSave(Object.assign(p0, out)); return; }
     if (isNew) {
@@ -543,8 +549,8 @@ async function openEditor(id, cand, onSave) {
   };
 }
 function describePatch(a, patch) {
-  const lab = { prices: 'precio', desc: 'descripción', codes: 'código', ean: 'EAN', caja: 'caja', nov: 'NOVEDAD', logo: 'logotipo', photoNew: 'foto', cat: 'categoría', sec: 'sección', brand: 'marca', dot: 'punto verde' };
-  return Object.keys(patch).map(k => {
+  const lab = { phC: 'foto G+N', phG: 'foto General', phN: 'foto Novedades', phHist: '', prices: 'precio', desc: 'descripción', codes: 'código', ean: 'EAN', caja: 'caja', nov: 'NOVEDAD', logo: 'logotipo', photoNew: 'foto', cat: 'categoría', sec: 'sección', brand: 'marca', dot: 'punto verde' };
+  return Object.keys(patch).filter(k => k !== 'phHist').map(k => {
     if (k === 'prices') return `precio ${(a.prices || []).join('/')} → ${patch.prices.join('/')}`;
     return lab[k] || k;
   }).join(', ');
@@ -1081,7 +1087,7 @@ async function renderReview() {
     let what = '';
     if (kind === 'mod') {
       const ch = [];
-      ['prices', 'desc', 'codes', 'ean', 'caja', 'nov', 'logo', 'photoNew', 'sec', 'cat'].forEach(k => { if (JSON.stringify(s[k]) !== JSON.stringify(p[k])) ch.push(k === 'prices' ? `precio ${(s.prices || []).join('/')} → <b>${(p.prices || []).join('/')}</b>` : k === 'photoNew' ? 'foto nueva' : k === 'desc' ? 'descripción' : k === 'codes' ? `código → <b>${esc(p.codes.map(x => x.t).join(' / '))}</b>` : k === 'sec' ? `sección → ${esc(p.sec)}` : k === 'nov' ? (p.nov ? 'NOVEDAD sí' : 'NOVEDAD no') : k); });
+      ['prices', 'desc', 'codes', 'ean', 'caja', 'nov', 'logo', 'photoNew', 'phC', 'phG', 'phN', 'sec', 'cat'].forEach(k => { if (JSON.stringify(s[k]) !== JSON.stringify(p[k])) ch.push(k === 'prices' ? `precio ${(s.prices || []).join('/')} → <b>${(p.prices || []).join('/')}</b>` : k === 'photoNew' ? 'foto nueva' : k === 'phC' ? 'foto (General + Novedades)' : k === 'phG' ? 'foto (General)' : k === 'phN' ? 'foto (Novedades)' : k === 'desc' ? 'descripción' : k === 'codes' ? `código → <b>${esc(p.codes.map(x => x.t).join(' / '))}</b>` : k === 'sec' ? `sección → ${esc(p.sec)}` : k === 'nov' ? (p.nov ? 'NOVEDAD sí' : 'NOVEDAD no') : k); });
       KEYS.forEach(k => { if (s[INK[k]] !== p[INK[k]]) ch.push((p[INK[k]] ? 'añadido a ' : 'quitado de ') + KNAME[k]); });
       if (s.n !== p.n) ch.push(`nº ${s.n} → ${p.n}`);
       what = ch.join(' · ');
@@ -1193,6 +1199,195 @@ async function renderSettings() {
   $('#storeInfo').textContent = `${t}${VERS.length} versión(es) guardadas, ${nb} imagen(es) subidas. Los cambios se guardan en este navegador; usa «Exportar copia» para pasarlos a otro dispositivo.`;
 }
 
-window.__APP = { get S() { return S; }, get D() { return D; }, get LOG() { return LOG; }, BASE: () => BASE, addProduct, editProduct, removeFrom, addWithChecks, findDups, diffState, checks, confirmDraft, restore, undo, asset, renumber, prodsOf, handleFiles, applyStage, get STAGE() { return STAGE; }, saveDraft, buildIndex, placeIndex, VERS: () => VERS };
+
+/* ================= Actualizar fotografías ================= */
+const PHK = { C: 'phC', G: 'phG', N: 'phN' };
+let FOTOS = []; let fotoSeq = 0; let fotoDone = null;
+function curPhotoFile(p, k) { return p[PHK[k]] || p.photoNew || (k === 'N' && p.NL && p.NL.ov ? p.NL.ov.f : p.photo); }
+function isOrigPhoto(p, k) { return !p[PHK[k]] && !p.photoNew; }
+async function imgDims(b) {
+  try { const bm = await createImageBitmap(b instanceof Blob ? b : new Blob([b])); const r = { w: bm.width, h: bm.height }; if (bm.close) bm.close(); return r; } catch (e) { return null; }
+}
+function cellPt(p, k) {
+  if (k === 'N') return { w: 192, h: ((p.NL && p.NL.h) || 171) - 8 };
+  const h = (p.L && p.L.h) || 116; return p.tpl === 'half' ? { w: 58, h: h - 9 } : { w: 141, h: h - 9 };
+}
+function pppIn(d, cell) { if (!d) return 0; const s = Math.min(cell.w / d.w, cell.h / d.h); return Math.round(72 / s); }
+function firstLive(ids) { if (!ids) return null; for (const id of ids) if (D.map.has(id)) return id; return null; }
+function findProductByText(t) {
+  t = String(t || '').trim(); if (!t) return null;
+  const n = normCode(t);
+  let id = firstLive(IDX.codes.get(n)); if (id) return id;
+  if (/^\d{7,14}$/.test(n)) { id = firstLive(IDX.eans.get(n)); if (id) return id; }
+  if (/^\d{1,4}$/.test(n)) { const q = Array.from(D.map.values()).find(p => p.n === +n); if (q) return q.id; }
+  return null;
+}
+function matchPhotoName(name) {
+  const base = name.replace(/\.[^.]+$/, '').trim();
+  const tries = [base, base.replace(/[\s_]*\(\d+\)$/, ''), base.replace(/[\s_\-.]+(\d{1,2}|front|frontal|back|trasera|caja|box|[a-c])$/i, ''), base.split(/[\s_]+/)[0]];
+  for (const t of tries) { const id = findProductByText(t); if (id) return id; }
+  const nn = normCode(base); let best = null, bl = 0;
+  for (const [code, ids] of IDX.codes) if (code.length >= 5 && code.length > bl && /\d/.test(code) && nn.includes(code)) { const id = firstLive(ids); if (id) { best = id; bl = code.length; } }
+  return best;
+}
+async function addFotos(files) {
+  go('foto');
+  fotoDone = null;
+  for (const f of files) {
+    if (!/^image\//.test(f.type) && !/\.(jpe?g|png|webp|gif|bmp|tiff?|heic)$/i.test(f.name)) continue;
+    const it = { uid: ++fotoSeq, file: f, url: URL.createObjectURL(f), dims: await imgDims(f), pid: matchPhotoName(f.name), on: true, targets: null };
+    if (it.pid) it.targets = catalogsOf(D.map.get(it.pid));
+    FOTOS.push(it);
+  }
+  renderFotos();
+}
+function renderFotos() {
+  const bulk = $('#fotoBulk'), box = $('#fotoList');
+  if (fotoDone) { renderFotoDone(); return; }
+  const ready = FOTOS.filter(f => f.on && f.pid && f.targets && f.targets.length);
+  bulk.innerHTML = FOTOS.length ? `<div class="fbulk"><b>${FOTOS.length} foto(s)</b><span class="muted small">${FOTOS.filter(f => f.pid).length} asociadas · ${FOTOS.filter(f => !f.pid).length} sin asociar</span>
+    <span style="flex:1"></span><label class="small">Sustituir en
+    <select id="fbTarget"><option value="">(lo elegido en cada foto)</option><option value="ALL">Todos los catálogos donde aparece</option><option value="G">Solo General</option><option value="N">Solo Novedades</option><option value="C">Solo General + Novedades</option><option value="GC">General y General + Novedades</option></select></label>
+    <button class="btn ghost sm" id="fbClear">Vaciar</button><button class="btn bronze" id="fbApply" ${ready.length ? '' : 'disabled'}>Sustituir ${ready.length} foto(s)…</button></div>` : '';
+  box.innerHTML = FOTOS.length ? '' : `<div class="empty">Aún no hay fotos. Arrastra una o varias arriba.</div>${photoHistoryHtml()}`;
+  if (!FOTOS.length) { bindPhotoHistory(box); return; }
+  $('#fbTarget').onchange = e => {
+    const v = e.target.value; if (!v) return;
+    for (const f of FOTOS) if (f.pid) { const pr = catalogsOf(D.map.get(f.pid)); f.targets = v === 'ALL' ? pr : pr.filter(k => v.includes(k)); }
+    renderFotos();
+  };
+  $('#fbClear').onclick = () => { FOTOS = []; renderFotos(); };
+  $('#fbApply').onclick = applyFotos;
+  for (const f of FOTOS) box.appendChild(fotoCard(f));
+}
+function fotoCard(f) {
+  const el = document.createElement('div'); el.className = 'fitem' + (f.on ? '' : ' off');
+  const p = f.pid && D.map.get(f.pid);
+  if (!p) {
+    el.innerHTML = `<div class="fhead"><b>${esc(f.file.name)}</b><span class="chip warn">Sin artículo asociado</span><span style="flex:1"></span><button class="btn sm link" data-rm>Quitar</button></div>
+      <div class="fcmp"><figure class="new"><div class="box"><img src="${f.url}" alt=""></div><figcaption>Nueva · ${f.dims ? f.dims.w + '×' + f.dims.h + ' px' : 'formato no legible'}</figcaption></figure>
+      <div><label class="small">Asociar a artículo (modelo, EAN o nº)<input data-as placeholder="p. ej. PH-TAR1509 o 801"></label><p class="small muted" data-msg></p></div></div>`;
+    el.querySelector('[data-as]').onchange = e => { const id = findProductByText(e.target.value); if (!id) { el.querySelector('[data-msg]').textContent = 'No encuentro ese artículo.'; return; } f.pid = id; f.targets = catalogsOf(D.map.get(id)); renderFotos(); };
+    el.querySelector('[data-rm]').onclick = () => { FOTOS = FOTOS.filter(x => x !== f); renderFotos(); };
+    return el;
+  }
+  const pres = catalogsOf(p);
+  const groups = new Map();
+  for (const k of pres) { const file = curPhotoFile(p, k); if (!groups.has(file)) groups.set(file, []); groups.get(file).push(k); }
+  if (!pres.length) groups.set(p.photo, []);
+  el.innerHTML = `<div class="fhead"><input type="checkbox" data-on ${f.on ? 'checked' : ''} title="Incluir"><span class="num">${p.n}</span><b>${esc(p.codes.map(c => c.t).join(' · '))}</b><span class="small muted">${esc((p.desc || []).map(d => d.t).join(' ')).slice(0, 70)}</span><span style="flex:1"></span><span class="small muted">${esc(f.file.name)}</span><button class="btn sm link" data-ch>Cambiar artículo</button><button class="btn sm link" data-rm>Quitar</button></div>
+    <div class="fcmp" data-cmp></div>
+    <div class="ffoot"><span class="small">Está en: ${pres.map(k => `<span class="chip on">${KNAME[k]}</span>`).join(' ') || '<span class="chip">ningún catálogo</span>'}</span><span style="flex:1"></span>
+      <span class="small">Sustituir en:</span><div class="tog">${pres.map(k => `<label><input type="checkbox" value="${k}" ${f.targets && f.targets.includes(k) ? 'checked' : ''}> ${KNAME[k]}</label>`).join('')}${pres.length > 1 ? `<button class="btn sm ghost" data-all>Los ${pres.length}</button>` : ''}</div></div>`;
+  const cmp = el.querySelector('[data-cmp]');
+  for (const [file, ks] of groups) {
+    const fig = document.createElement('figure');
+    fig.innerHTML = `<div class="box"><span class="muted small">Cargando…</span></div><figcaption><b>Actual</b> · ${ks.map(k => KNAME[k]).join(', ') || '—'}<br><span class="res" data-r>…</span></figcaption>`;
+    cmp.appendChild(fig);
+    (async () => {
+      const k = 'photos/' + file; const b = file ? await asset(k) : null;
+      if (!b) { fig.querySelector('.box').innerHTML = '<span class="muted small">Sin foto</span>'; fig.querySelector('[data-r]').textContent = ''; return; }
+      const u = await assetURL(k, file.endsWith('.png') ? 'image/png' : 'image/jpeg'); fig.querySelector('.box').innerHTML = `<img src="${u}" alt="">`;
+      const d = await imgDims(b); const kk = ks[0] || 'C';
+      const ppp = isOrigPhoto(p, kk) && p.ppp && (file === p.photo) ? p.ppp : pppIn(d, cellPt(p, kk));
+      f._old = Math.max(f._old || 0, ppp);
+      fig.querySelector('[data-r]').innerHTML = d ? `<b>${d.w}×${d.h} px</b> · ${ppp} ppp en la página` : '';
+      updNew();
+    })();
+  }
+  const nf = document.createElement('figure'); nf.className = 'new';
+  nf.innerHTML = `<div class="box"><img src="${f.url}" alt=""></div><figcaption><b>Nueva</b><br><span class="res" data-n></span></figcaption>`;
+  cmp.appendChild(nf);
+  const updNew = () => {
+    const d = f.dims; const ppp = d ? pppIn(d, cellPt(p, (f.targets && f.targets[0]) || pres[0] || 'C')) : 0;
+    const r = nf.querySelector('[data-n]');
+    r.className = 'res' + (f._old && ppp ? (ppp < f._old ? ' rlo' : ' rhi') : '');
+    r.innerHTML = d ? `<b>${d.w}×${d.h} px</b> · ${ppp} ppp en la página${f._old && ppp < f._old ? '<br>Menos resolución que la actual' : f._old && ppp > f._old ? `<br>×${(ppp / f._old).toFixed(1)} más resolución` : ''}` : 'No se puede leer este formato';
+  };
+  updNew();
+  el.querySelector('[data-on]').onchange = e => { f.on = e.target.checked; renderFotos(); };
+  el.querySelector('[data-rm]').onclick = () => { FOTOS = FOTOS.filter(x => x !== f); renderFotos(); };
+  el.querySelector('[data-ch]').onclick = () => { f.pid = null; f.targets = null; renderFotos(); };
+  $$('.tog input', el).forEach(i => i.onchange = () => { f.targets = $$('.tog input:checked', el).map(x => x.value); renderFotos(); });
+  const all = el.querySelector('[data-all]'); if (all) all.onclick = () => { f.targets = pres.slice(); renderFotos(); };
+  return el;
+}
+async function applyFotos() {
+  const list = FOTOS.filter(f => f.on && f.pid && f.targets && f.targets.length);
+  if (!list.length) return;
+  const sum = {}; list.forEach(f => f.targets.forEach(k => sum[k] = (sum[k] || 0) + 1));
+  const ok = await new Promise(res => {
+    openModal(`<h2>Sustituir ${list.length} fotografía${list.length > 1 ? 's' : ''}</h2>
+      <p>${KEYS.filter(k => sum[k]).map(k => `${KNAME[k]}: <b>${sum[k]}</b>`).join(' · ')}</p>
+      <p class="small muted">Se guarda el archivo original sin recomprimir. No cambia el número, el precio, la descripción ni la posición del artículo. La foto anterior queda en el historial para poder recuperarla.</p>
+      <div class="acts"><button class="btn" id="faNo">Cancelar</button><button class="btn bronze" id="faOk">Sustituir</button></div>`, true);
+    $('#faNo').onclick = () => { closeModal(); res(false); }; $('#faOk').onclick = () => { closeModal(); res(true); };
+  });
+  if (!ok) return;
+  const keys = new Map(); const touched = new Set();
+  for (const f of list) {
+    let k = keys.get(f.file); if (!k) { k = (await storeImage(f.file, 'u/')).key; keys.set(f.file, k); }
+    const p = D.map.get(f.pid); const patch = {}; const hist = (p.phHist || []).slice();
+    for (const c of f.targets) { hist.push({ t: Date.now(), k: c, prev: p[PHK[c]] || null, shown: curPhotoFile(p, c), next: k }); patch[PHK[c]] = k; }
+    patch.phHist = hist.slice(-30);
+    editProduct(f.pid, patch, `Foto sustituida en ${f.targets.map(c => KNAME[c]).join(', ')}`);
+    f.targets.forEach(c => touched.add(c));
+  }
+  await saveDraft();
+  fotoDone = { n: list.length, cats: KEYS.filter(k => touched.has(k)), saved: false };
+  FOTOS = [];
+  renderFotos();
+}
+function renderFotoDone() {
+  const d = fotoDone;
+  $('#fotoBulk').innerHTML = '';
+  $('#fotoList').innerHTML = `<div class="panel"><h3>${d.n} fotografía${d.n > 1 ? 's' : ''} sustituida${d.n > 1 ? 's' : ''}</h3>
+    ${d.saved ? `<p>Versión guardada. Descarga los catálogos actualizados:</p><div class="row gap wrap">${d.cats.map(k => `<button class="btn bronze" data-fdl="${k}">Descargar ${KNAME[k]}</button>`).join('')}${d.cats.length > 1 ? `<button class="btn ghost" data-fdl="${d.cats.join('')}">Descargar los ${d.cats.length}</button>` : ''}</div>`
+      : `<p class="muted">Afecta a: ${d.cats.map(k => KNAME[k]).join(', ')}. Los cambios están pendientes hasta que los guardes.</p>
+    <div class="row gap wrap"><button class="btn bronze" id="fdSave">Guardar versión y actualizar PDF</button><button class="btn ghost" id="fdRev">Ver en Revisión</button>${d.cats.map(k => `<button class="btn ghost" data-fpv="${k}">Ver páginas · ${KNAME[k]}</button>`).join('')}</div>`}
+    <div class="row gap" style="margin-top:12px"><button class="btn link" id="fdMore">Actualizar más fotografías</button></div></div>${photoHistoryHtml()}`;
+  const s = $('#fdSave'); if (s) s.onclick = async () => { await commitVersion('Fotografías actualizadas (' + d.n + ')'); d.saved = true; renderFotoDone(); };
+  const r = $('#fdRev'); if (r) r.onclick = () => go('rev');
+  $$('[data-fdl]').forEach(b => b.onclick = () => download(b.dataset.fdl.split('')));
+  $$('[data-fpv]').forEach(b => b.onclick = () => {
+    const k = b.dataset.fpv; const prods = prodsOf(D); const L = NSEngine.paginate(k, BASE, prods); const only = new Set();
+    const ids = new Set(Array.from(D.map.values()).filter(p => S.map.get(p.id) !== p && p[PHK[k]]).map(p => p.id));
+    L.forEach((l, i) => { if (only.size < 10 && (l.items || []).some(it => it.p && ids.has(it.p.id))) only.add(i); });
+    previewCat(k, prods, only, 'Fotos nuevas · ' + KNAME[k]);
+  });
+  $('#fdMore').onclick = () => { fotoDone = null; renderFotos(); };
+  bindPhotoHistory($('#fotoList'));
+}
+async function commitVersion(label) {
+  if (SET.numMode === 'renum') renumber(D);
+  const df = diffState();
+  const v = { id: 'v' + Date.now(), ts: Date.now(), label, order: D.order.slice(), mods: modsOf(D), log: LOG.slice(), stats: { add: df.add.length, mod: df.mod.length, del: df.del.length } };
+  await IDB.put('versions', v); VERS.push(v); CUR = v.id; await IDB.put('kv', CUR, 'current');
+  S = cloneState(D); LOG = []; await saveDraft(); renderCats();
+  toast('Versión guardada');
+}
+function photoHistoryHtml() {
+  const rows = [];
+  for (const p of D.map.values()) (p.phHist || []).forEach((h, i) => rows.push({ p, h, i }));
+  if (!rows.length) return '';
+  rows.sort((a, b) => b.h.t - a.h.t);
+  return `<div class="panel"><h3>Historial de fotografías</h3><p class="small muted">Fotos anteriores de cada artículo. «Recuperar» vuelve a poner la foto anterior en ese catálogo.</p>
+    <div class="scroll"><table class="t"><tr><th>Nº</th><th>Modelo</th><th>Catálogo</th><th>Anterior</th><th>Nueva</th><th>Fecha</th><th></th></tr>
+    ${rows.slice(0, 60).map(r => `<tr><td><b>${r.p.n}</b></td><td>${esc(r.p.codes[0] ? r.p.codes[0].t : '')}</td><td>${KNAME[r.h.k]}</td><td><img class="phh" data-src="${esc(r.h.shown || '')}" style="width:64px;height:48px;object-fit:contain;background:#fff;border:1px solid var(--line);border-radius:6px" alt=""></td><td><img class="phh" data-src="${esc(r.h.next || '')}" style="width:64px;height:48px;object-fit:contain;background:#fff;border:1px solid var(--line);border-radius:6px" alt=""></td><td class="small">${fmtDT(r.h.t)}</td><td>${r.p[PHK[r.h.k]] === r.h.next ? `<button class="btn sm ghost" data-rec="${r.p.id}|${r.i}">Recuperar</button>` : '<span class="small muted">—</span>'}</td></tr>`).join('')}
+    </table></div></div>`;
+}
+function bindPhotoHistory(root) {
+  $$('img.phh', root).forEach(img => { const f = img.dataset.src; if (f) assetURL('photos/' + f, f.endsWith('.png') ? 'image/png' : 'image/jpeg').then(u => { if (u) img.src = u; }); });
+  $$('[data-rec]', root).forEach(b => b.onclick = async () => {
+    const [id, i] = b.dataset.rec.split('|'); const p = D.map.get(id); const h = p.phHist[+i];
+    const hist = p.phHist.slice(); hist.push({ t: Date.now(), k: h.k, prev: p[PHK[h.k]] || null, shown: curPhotoFile(p, h.k), next: h.prev || null, rec: 1 });
+    editProduct(id, { [PHK[h.k]]: h.prev || null, phHist: hist.slice(-30) }, `Foto recuperada en ${KNAME[h.k]}`);
+    await saveDraft(); toast('Foto anterior recuperada (pendiente de guardar)');
+    if (!fotoDone) fotoDone = { n: 1, cats: [h.k], saved: false };
+    renderFotos();
+  });
+}
+
+window.__APP = { addFotos, applyFotos, get FOTOS() { return FOTOS; }, commitVersion, matchPhotoName, get S() { return S; }, get D() { return D; }, get LOG() { return LOG; }, BASE: () => BASE, addProduct, editProduct, removeFrom, addWithChecks, findDups, diffState, checks, confirmDraft, restore, undo, asset, renumber, prodsOf, handleFiles, applyStage, get STAGE() { return STAGE; }, saveDraft, buildIndex, placeIndex, VERS: () => VERS };
 init().catch(e => { console.error(e); $('#verLine').textContent = 'Error al cargar: ' + e.message; });
 })();
