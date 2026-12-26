@@ -1,7 +1,7 @@
 /* Nathsiv · Gestor de catálogos — aplicación */
 'use strict';
 (function () {
-const APP_VER = '1.4.1';
+const APP_VER = '1.5.0';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -192,7 +192,7 @@ function addProduct(c, targets) {
   const p = {
     id, n, cat: c.cat, sec: c.sec, tpl: c.tpl || 'full', codes: c.codes.filter(x => x.t), desc: c.desc.filter(x => x.t), ean: (c.ean || []).filter(Boolean),
     caja: c.caja || '', prices: (c.prices || []).filter(Boolean), nov: !!c.nov, dot: !!c.dot, alias: c.alias || autoAlias(c.codes), brand: c.brand || '',
-    photo: null, photoNew: c.photoNew || null, ppp: c.ppp || 0, logo: c.logo || null, bt: c.bt || [],
+    photo: null, photoNew: c.photoNew || null, ppp: c.ppp || 0, photoOrig: c.photoOrig || null, photoEdit: c.photoEdit || null, logo: c.logo || null, bt: c.bt || [],
     inC: targets.includes('C'), inG: targets.includes('G'), inN: targets.includes('N'), dirty: true
   };
   if (c.pend && c.pend.length) p.pend = c.pend.slice();
@@ -463,7 +463,7 @@ function askTargets(title, defaults, extraHtml) {
 /* ---------- Editor de artículo ---------- */
 async function openEditor(id, cand, onSave, auto) {
   const isNew = !id; const p0 = id ? D.map.get(id) : (cand || blankCand());
-  const p = clone(p0); delete p._photoBlob; if (p0._photoBlob instanceof Blob) p._photoBlob = p0._photoBlob; if (auto && auto.blob) p._photoBlob = auto.blob;
+  const p = clone(p0); delete p._photoBlob; delete p._origBlob; if (p0._photoBlob instanceof Blob) p._photoBlob = p0._photoBlob; if (p0._origBlob instanceof Blob) p._origBlob = p0._origBlob; if (auto && auto.blob) p._photoBlob = auto.blob;
   if (!p.codes.length) p.codes.push({ t: '', r: 0 });
   if (!p.desc.length) p.desc.push({ t: '', r: 0, h: 0 });
   if (!p.prices.length) p.prices.push('');
@@ -476,7 +476,7 @@ async function openEditor(id, cand, onSave, auto) {
   <div class="ed">
     <div>
       <div class="phbig" id="edPh" title="Tocar para recortar, ampliar o girar"><span class="muted small">Sin foto</span></div>
-      <div class="phbtns"><button class="btn sm" id="edPhEd" type="button">Recortar / girar…</button><label class="btn sm">${isNew ? 'Elegir foto' : 'Cambiar foto'}<input type="file" accept="image/*" id="edPhIn" hidden></label></div>
+      <div class="phbtns"><button class="btn sm" id="edPhEd" type="button">Recortar / girar…</button><label class="btn sm">${isNew ? 'Elegir foto' : 'Cambiar foto'}<input type="file" accept="image/*" id="edPhIn" hidden></label><button class="btn sm ghost" id="edPhOrig" type="button" hidden>Recuperar original</button></div>
       <div class="muted small" id="edPhInfo" style="margin-top:4px">${!isNew && p.ppp ? p.ppp + ' ppp en catálogo' : ''}</div>
       ${!isNew ? `<p class="small muted" style="margin-top:12px">Aparece en: ${where.map(k => KNAME[k]).join(', ') || '—'}</p>` : ''}
     </div>
@@ -516,11 +516,11 @@ async function openEditor(id, cand, onSave, auto) {
     box.appendChild(add);
   };
   lineEd($('#edCodes'), p.codes, 'code'); lineEd($('#edDesc'), p.desc, 'desc'); lineEd($('#edEan'), p.ean, 'plain'); lineEd($('#edPr'), p.prices, 'plain');
-  const photoBlob = async () => {
-    if (p._photoBlob) return p._photoBlob;
-    const k = p.photoNew ? 'photos/' + p.photoNew : p.photo ? 'photos/' + p.photo : null; if (!k) return null;
-    const b = await asset(k); if (!b) return null; return new Blob([b], { type: b[0] === 0x89 ? 'image/png' : 'image/jpeg' });
-  };
+  const blobOfKey = async k => { const b = k && await asset(k); return b ? new Blob([b], { type: b[0] === 0x89 ? 'image/png' : 'image/jpeg' }) : null; };
+  // foto original (la subida o la del catálogo): cada recorte se hace siempre sobre ella, sin perder calidad
+  const origKey = () => p.photoOrig || (p.photoNew ? 'photos/' + p.photoNew : p.photo ? 'photos/' + p.photo : null);
+  const photoBlob = async () => { if (p._origBlob) return p._origBlob; const b = await blobOfKey(origKey()); if (b) p._origBlob = b; return b || p._photoBlob || null; };
+  const syncOrigBtn = () => { const b = $('#edPhOrig'); if (b) b.hidden = !(p.photoEdit && p.photoOrig); };
   const showPh = async () => {
     const box = $('#edPh'); let u = '';
     if (p._photoURL) u = p._photoURL;
@@ -530,14 +530,27 @@ async function openEditor(id, cand, onSave, auto) {
     const img = box.querySelector('img'); if (img) img.onload = () => { $('#edPhInfo') && ($('#edPhInfo').textContent = `${img.naturalWidth} × ${img.naturalHeight} px` + (p.ppp ? ` · ${p.ppp} ppp en catálogo` : '')); };
   };
   showPh();
-  const setPhoto = async (fileOrBlob, why) => {
+  const setPhoto = async (fileOrBlob, why, keepOrig) => {
     const k = await storeImage(fileOrBlob, 'u/'); p.photoNew = k.key; p.ppp = 0;
+    if (!keepOrig) { p.photoOrig = 'photos/' + k.key; p.photoEdit = null; p._origBlob = new Blob([k.bytes], { type: k.bytes[0] === 0x89 ? 'image/png' : 'image/jpeg' }); }
     p._photoBlob = new Blob([k.bytes], { type: k.bytes[0] === 0x89 ? 'image/png' : 'image/jpeg' }); p._photoURL = URL.createObjectURL(p._photoBlob);
-    urlCache.set('photos/' + k.key, p._photoURL); await showPh();
+    urlCache.set('photos/' + k.key, p._photoURL); await showPh(); syncOrigBtn();
     if (k.info && !k.info.kept && k.info.why) toast('Foto preparada: ' + k.info.why, 4500); else if (why) toast(why);
   };
-  const editPh = async () => { const b = await photoBlob(); if (!b) return toast('Primero elige una foto'); const r = await NSPhoto.edit(b); if (r && !r.unchanged) await setPhoto(r.blob, `Foto editada · ${r.w} × ${r.h} px`); };
-  $('#edPh').onclick = editPh; $('#edPhEd').onclick = editPh;
+  const editPh = async () => {
+    const b = await photoBlob(); if (!b) return toast('Primero elige una foto');
+    if (!p.photoOrig) p.photoOrig = origKey();
+    const r = await NSPhoto.edit(b, { state: p.photoEdit || null }); if (!r) return;
+    if (r.original) { if (p.photoEdit) await recoverOrig(); return; }
+    p.photoEdit = r.state; await setPhoto(r.blob, `Foto recortada · ${r.w} × ${r.h} px`, true);
+  };
+  const recoverOrig = async () => {
+    const k = p.photoOrig; if (!k) return; p.photoEdit = null;
+    if (/^photos\/u\//.test(k)) p.photoNew = k.replace(/^photos\//, ''); else p.photoNew = null;
+    p._photoBlob = p._origBlob || await blobOfKey(k); p._photoURL = p._photoBlob ? URL.createObjectURL(p._photoBlob) : '';
+    await showPh(); syncOrigBtn(); toast('Foto original recuperada');
+  };
+  $('#edPh').onclick = editPh; $('#edPhEd').onclick = editPh; $('#edPhOrig').onclick = recoverOrig; syncOrigBtn();
   $('#edPhIn').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; await setPhoto(f); if (isNew) runAuto(p._photoBlob, f.name); };
   /* ---- autorrellenado ---- */
   const CONF = {}; const LAB = { brand: '#edBrand', sec: '#edSec', caja: '#edCaja' };
@@ -590,8 +603,10 @@ async function openEditor(id, cand, onSave, auto) {
     const out = {
       cat: $('#edCat').value, sec: $('#edSec').value.trim().toUpperCase() || p.sec, brand: $('#edBrand').value.trim().toUpperCase(), caja: $('#edCaja').value.trim().toUpperCase(),
       codes: p.codes.map(c => ({ t: c.t.trim().toUpperCase(), r: c.r ? 1 : 0 })).filter(c => c.t), desc: p.desc.map(d => ({ t: d.t.trim().toUpperCase(), r: d.r ? 1 : 0, h: d.h ? 1 : 0 })).filter(d => d.t),
-      ean: p.ean.map(e => String(e).trim()).filter(Boolean), prices: p.prices.map(normPrice).filter(Boolean), nov: $('#edNov').checked, dot: $('#edDot').checked, logo: p.logo, photoNew: p.photoNew || null, ppp: p.ppp
+      ean: p.ean.map(e => String(e).trim()).filter(Boolean), prices: p.prices.map(normPrice).filter(Boolean), nov: $('#edNov').checked, dot: $('#edDot').checked, logo: p.logo, photoNew: p.photoNew || null, ppp: p.ppp,
+      photoOrig: p.photoEdit ? p.photoOrig : null, photoEdit: p.photoEdit || null
     };
+    if (!out.photoEdit && !p0.photoEdit) { delete out.photoOrig; delete out.photoEdit; }
     if (out.caja && /^\d+$/.test(out.caja)) out.caja = 'CAJA ' + out.caja;
     if (Object.keys(CONF).length) { const pend = ['brand', 'codes', 'sec', 'desc', 'caja'].filter(k => CONF[k] === 'check' || CONF[k] === 'none'); out.pend = pend.length ? pend : null; }
     if (!isNew && out.photoNew && out.photoNew !== p0.photoNew) { out.phC = null; out.phG = null; out.phN = null; }
@@ -641,14 +656,14 @@ function whereHtml(id, title) {
 async function newFromPhoto(f) {
   let k; try { k = await storeImage(f, 'u/'); } catch (e) { return toast('No se pudo abrir la foto: ' + (e.message || e), 5000); }
   const blob = new Blob([k.bytes], { type: k.bytes[0] === 0x89 ? 'image/png' : 'image/jpeg' });
-  const c = blankCand(); c.photoNew = k.key; c._photoBlob = blob; c._photoURL = URL.createObjectURL(blob); urlCache.set('photos/' + k.key, c._photoURL);
+  const c = blankCand(); c.photoNew = k.key; c._photoBlob = blob; c._origBlob = blob; c.photoOrig = 'photos/' + k.key; c._photoURL = URL.createObjectURL(blob); urlCache.set('photos/' + k.key, c._photoURL);
   if (k.info && !k.info.kept && k.info.why) toast('Foto preparada: ' + k.info.why, 4500);
   if (window.NSAuto) NSAuto.warm();
   openEditor(null, c, null, { blob, name: f.name });
 }
 function describePatch(a, patch) {
   const lab = { phC: 'foto G+N', phG: 'foto General', phN: 'foto Novedades', phHist: '', prices: 'precio', desc: 'descripción', codes: 'código', ean: 'EAN', caja: 'caja', nov: 'NOVEDAD', logo: 'logotipo', photoNew: 'foto', cat: 'categoría', sec: 'sección', brand: 'marca', dot: 'punto verde' };
-  return Object.keys(patch).filter(k => k !== 'phHist').map(k => {
+  return Object.keys(patch).filter(k => k !== 'phHist' && k !== 'photoOrig' && k !== 'photoEdit').map(k => {
     if (k === 'prices') return `precio ${(a.prices || []).join('/')} → ${patch.prices.join('/')}`;
     return lab[k] || k;
   }).join(', ');
@@ -1507,6 +1522,6 @@ function bindPhotoHistory(root) {
   });
 }
 
-window.__APP = { openBook, addFotos, applyFotos, get FOTOS() { return FOTOS; }, commitVersion, matchPhotoName, get S() { return S; }, get D() { return D; }, get LOG() { return LOG; }, BASE: () => BASE, addProduct, editProduct, removeFrom, addWithChecks, findDups, diffState, checks, confirmDraft, restore, undo, asset, renumber, prodsOf, handleFiles, applyStage, get STAGE() { return STAGE; }, saveDraft, buildIndex, placeIndex, VERS: () => VERS };
+window.__APP = { asset, openBook, addFotos, applyFotos, get FOTOS() { return FOTOS; }, commitVersion, matchPhotoName, get S() { return S; }, get D() { return D; }, get LOG() { return LOG; }, BASE: () => BASE, addProduct, editProduct, removeFrom, addWithChecks, findDups, diffState, checks, confirmDraft, restore, undo, asset, renumber, prodsOf, handleFiles, applyStage, get STAGE() { return STAGE; }, saveDraft, buildIndex, placeIndex, VERS: () => VERS };
 init().catch(e => { console.error(e); $('#verLine').textContent = 'Error al cargar: ' + e.message; });
 })();

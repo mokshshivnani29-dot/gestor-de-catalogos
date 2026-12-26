@@ -7,7 +7,8 @@
      la foto nueva (a resolución original del recorte) o la misma si no se ha tocado nada. */
 (function () {
   'use strict';
-  const MAXPX = 16e6;
+  const MAXPX = 16e6, MAXOUT = 12e6;
+  const free = c => { try { if (c) { c.width = 0; c.height = 0; } } catch (e) { } };  // Safari (iPad) no libera la memoria de los lienzos por sí solo
   function jpegInfo(b) {
     if (!(b[0] === 0xFF && b[1] === 0xD8)) return null;
     let i = 2, orient = 1, comps = 3;
@@ -43,7 +44,7 @@
     if (ps && ps.w * ps.h <= MAXPX * 2) return { bytes, type: 'image/png', w: ps.w, h: ps.h, kept: true };
     const im = await decode(new Blob([bytes], { type: file.type || (j ? 'image/jpeg' : '') }));
     let w = im.naturalWidth, h = im.naturalHeight; const s = Math.min(1, Math.sqrt(MAXPX / (w * h))); w = Math.round(w * s); h = Math.round(h * s);
-    const b = await blobOf(toCanvas(im, w, h), 'image/jpeg', 0.95); URL.revokeObjectURL(im._url);
+    const cv = toCanvas(im, w, h); const b = await blobOf(cv, 'image/jpeg', 0.95); free(cv); URL.revokeObjectURL(im._url);
     const why = j ? (j.comps === 4 ? 'JPEG en CMYK convertido a RGB' : 'foto girada según la cámara') : 'formato ' + ((file.type || file.name.split('.').pop() || '').replace('image/', '').toUpperCase() || 'no estándar') + ' convertido a JPEG';
     return { bytes: new Uint8Array(await b.arrayBuffer()), type: 'image/jpeg', w, h, kept: false, why: why + (s < 1 ? ' (reducida a 16 Mpx por el límite del iPad)' : '') };
   }
@@ -88,7 +89,7 @@
         if (w / h > a) w = h * a; else h = w / a; st.crop = { x: cx - w / 2, y: cy - h / 2, w, h };
       }
       function syncZoom() { const z = ov.querySelector('[data-zoom]'); z.value = Math.max(0, Math.min(100, Math.log(st.s / st.base) / Math.log(8) * 100)); }
-      function outSize() { const c = st.crop; let w = c.w / st.s, h = c.h / st.s; const k = Math.min(1, Math.sqrt(MAXPX / (w * h))); return { w: Math.max(1, Math.round(w * k)), h: Math.max(1, Math.round(h * k)) }; }
+      function outSize() { const c = st.crop; let w = c.w / st.s, h = c.h / st.s; const k = Math.min(1, Math.sqrt(MAXOUT / (w * h))); return { w: Math.max(1, Math.round(w * k)), h: Math.max(1, Math.round(h * k)) }; }
       function draw() {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = '#1c1a17'; ctx.fillRect(0, 0, SW, SH);
         ctx.save(); ctx.translate(st.tx, st.ty); ctx.rotate(ang()); ctx.scale(st.s / ds, st.s / ds); ctx.imageSmoothingQuality = 'high'; ctx.drawImage(view, -view.width / 2, -view.height / 2); ctx.restore();
@@ -137,21 +138,30 @@
       ov.querySelector('[data-zoom]').oninput = e => { const ns = st.base * Math.pow(8, +e.target.value / 100); zoomAt(ns / st.s, st.crop.x + st.crop.w / 2, st.crop.y + st.crop.h / 2); };
       ov.querySelectorAll('[data-asp]').forEach(b => b.onclick = () => { ov.querySelectorAll('[data-asp]').forEach(x => x.classList.toggle('on', x === b)); st.asp = +b.dataset.asp; if (st.asp) { applyAspect(); st.touched = true; } redraw(); });
       ov.querySelector('[data-reset]').onclick = () => { st.rot = 0; st.fine = 0; fine.value = 0; ov.querySelector('[data-fv]').textContent = '0°'; st.asp = 0; ov.querySelectorAll('[data-asp]').forEach((x, i) => x.classList.toggle('on', i === 0)); st.touched = false; fit(); redraw(); };
-      const close = v => { window.removeEventListener('resize', onRes); ov.remove(); document.body.style.overflow = ''; URL.revokeObjectURL(im._url); resolve(v); };
+      const close = v => { window.removeEventListener('resize', onRes); ov.remove(); document.body.style.overflow = ''; URL.revokeObjectURL(im._url); free(view); free(cv); resolve(v); };
       ov.querySelector('[data-x]').onclick = () => close(null);
       ov.querySelector('[data-ok]').onclick = async () => {
-        if (!st.touched) return close({ blob, unchanged: true, w: W0, h: H0 });
+        if (!st.touched) return close({ blob, unchanged: true, original: true, w: W0, h: H0, state: null });
+        const okb = ov.querySelector('[data-ok]'); okb.disabled = true; okb.textContent = 'Guardando…';
         const o = outSize(), c = st.crop, e = o.w / c.w;
         const out = document.createElement('canvas'); out.width = o.w; out.height = o.h; const x = out.getContext('2d');
         x.fillStyle = '#fff'; x.fillRect(0, 0, o.w, o.h); x.imageSmoothingQuality = 'high';
         x.setTransform(e, 0, 0, e, -c.x * e, -c.y * e); x.translate(st.tx, st.ty); x.rotate(ang()); x.scale(st.s, st.s); x.drawImage(im, -W0 / 2, -H0 / 2);
         const isPng = blob.type === 'image/png';
-        const b = await blobOf(out, isPng ? 'image/png' : 'image/jpeg', 0.95);
-        close({ blob: b, unchanged: false, w: o.w, h: o.h });
+        let b; try { b = await blobOf(out, isPng ? 'image/png' : 'image/jpeg', 0.95); }
+        catch (e) { free(out); okb.disabled = false; okb.textContent = 'Aplicar'; (window.toast || alert)('No se pudo guardar el recorte. Prueba con un recorte algo menor.'); return; }
+        const state = stateOut(); free(out);
+        close({ blob: b, unchanged: false, w: o.w, h: o.h, state });
       };
-      const onRes = () => { layout(); fit(); redraw(); };
+      function restore(o) {
+        if (!o) return; st.rot = o.rot || 0; st.fine = o.fine || 0; st.asp = o.asp || 0; fine.value = st.fine; ov.querySelector('[data-fv]').textContent = st.fine + '°';
+        ov.querySelectorAll('[data-asp]').forEach((x, i) => x.classList.toggle('on', i === st.asp));
+        fit(); const B = st.base; st.s = B * o.s; st.tx = SW / 2 + o.tx * B; st.ty = SH / 2 + o.ty * B; st.crop = { x: SW / 2 + o.cx * B, y: SH / 2 + o.cy * B, w: o.cw * B, h: o.ch * B }; st.touched = true; syncZoom();
+      }
+      const stateOut = () => { const B = st.base; return { rot: st.rot, fine: st.fine, asp: st.asp, s: st.s / B, tx: (st.tx - SW / 2) / B, ty: (st.ty - SH / 2) / B, cx: (st.crop.x - SW / 2) / B, cy: (st.crop.y - SH / 2) / B, cw: st.crop.w / B, ch: st.crop.h / B }; };
+      const onRes = () => { const o = st.touched ? stateOut() : null; layout(); fit(); if (o) restore(o); redraw(); };
       window.addEventListener('resize', onRes);
-      requestAnimationFrame(() => { layout(); fit(); draw(); });
+      requestAnimationFrame(() => { layout(); fit(); if (opts.state) restore(opts.state); draw(); });
     });
   }
   window.NSPhoto = { prep, edit, jpegInfo };

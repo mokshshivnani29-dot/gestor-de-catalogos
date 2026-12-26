@@ -112,6 +112,7 @@
       layout: NSEngine.paginate(opts.key, opts.db, opts.prods), versions: opts.versions || [], verId: opts.verId, onVersion: opts.onVersion,
       auto: !opts.mode, mode: opts.mode || autoMode(), cur: 0, z: 1, pages: [], barOn: true, fs: false, imm: false,
       bytes: new LRU(48), docs: new LRU(14, v => v.then(o => o.doc.destroy()).catch(() => { })),
+      bmp: new LRU(12, c => { if (!c.isConnected) { c.width = c.height = 0; } }), bmpP: new Map(), flip: null,
       thumbsOn: false, name: opts.title
     };
     S.n = S.layout.length;
@@ -191,7 +192,8 @@
   function close() {
     if (!S) return;
     Q.list.length = 0;
-    S.docs.clear(); S.bytes.clear();
+    if (S.flip) { cancelAnimationFrame(S.flip.raf); S.flip.cv.remove(); S.flip = null; }
+    S.docs.clear(); S.bytes.clear(); S.bmp.clear();
     if (document.fullscreenElement) document.exitFullscreen().catch(() => { });
     window.removeEventListener('keydown', onKey, true);
     window.removeEventListener('resize', S.onResize);
@@ -231,7 +233,11 @@
       const sp = spreads()[spreadOf(S.cur)] || [0];
       S.stage.style.padding = (window.innerWidth < 900 ? 6 : 14) + 'px';
       const wrap = document.createElement('div'); wrap.className = 'bk-spread';
+      const gap = () => { const g = document.createElement('div'); g.className = 'bk-gap'; g.style.width = w + 'px'; g.style.height = h + 'px'; return g; };
+      if (S.mode === 'double' && sp.length === 1) { wrap.classList.add('solo'); if (sp[0] === 0) wrap.appendChild(gap()); }
       for (const i of sp) wrap.appendChild(pageEl(i, w, h));
+      if (S.mode === 'double' && sp.length === 1 && sp[0] !== 0) wrap.appendChild(gap());
+      S.wrap = wrap;
       st.appendChild(wrap);
     }
     updateZoomLabel();
@@ -242,6 +248,7 @@
     d.innerHTML = `<canvas class="base"></canvas><canvas class="det"></canvas><div class="bk-spin"></div><span class="bk-no">${i + 1}</span>`;
     const o = { i, el: d, base: d.querySelector('.base'), det: d.querySelector('.det'), rs: 0, task: null, dtask: null, w, h };
     S.pages.push(o);
+    const sc = scaleFor(w), c = S.bmp.get(bkey(i, sc)); if (c) place(o, c, sc);
     return d;
   }
 
@@ -261,43 +268,56 @@
       if (near) { renderBase(o); }
       else if (S.mode === 'scroll' && o.rs) { // liberar memoria de páginas lejanas
         const r = o.el.getBoundingClientRect();
-        if (r.bottom < v.top - v.height * 3 || r.top > v.bottom + v.height * 3) { if (o.task) o.task.cancel(); o.base.width = o.base.height = 0; o.det.width = o.det.height = 0; o.rs = 0; o.el.classList.remove('ok'); }
+        if (r.bottom < v.top - v.height * 3 || r.top > v.bottom + v.height * 3) { if (o.task) o.task.cancel(); if (o.base._k) S.bmp.m.delete(o.base._k); o.base.width = o.base.height = 0; o.det.width = o.det.height = 0; o.rs = 0; o.pending = 0; o.el.classList.remove('ok'); }
       }
       if (onScreen(o)) renderDetail(o); else if (o.det.width) { o.det.width = o.det.height = 0; o.det.style.display = 'none'; }
     }
     // precarga de las páginas siguientes y anteriores
     const ids = S.pages.filter(onScreen).map(o => o.i);
     const lo = Math.min(...ids, S.cur), hi = Math.max(...ids, S.cur);
-    for (const i of [hi + 1, hi + 2, lo - 1, hi + 3, lo - 2]) if (i >= 0 && i < S.n) pageBytes(i);
+    for (const i of [hi + 1, hi + 2, lo - 1, hi + 3, lo - 2, hi + 4, hi + 5, lo - 3]) if (i >= 0 && i < S.n) pageBytes(i);
+    if (S.mode !== 'scroll' && S.z <= 1.01 && S.pw) { const sc = scaleFor(S.pw); [hi + 1, hi + 2, lo - 1, lo - 2, hi + 3, hi + 4].forEach((i, k) => { if (i >= 0 && i < S.n) getBmp(i, sc, 2 + k * 0.01); }); }
     updateHeader(ids);
   }
   function wantScale(o) { return (o.w / PW) * DPR(); }
+  function scaleFor(w) { let sc = (w / PW) * DPR(); if (PW * sc * PH * sc > MAX_AREA) sc = Math.sqrt(MAX_AREA / (PW * PH)); return Math.round(sc * 1000) / 1000; }
+  const bkey = (i, sc) => i + '@' + sc.toFixed(3);
+  // página dibujada (lienzo) a una escala; se guarda para reutilizarla al pasar página sin parpadeos
+  function getBmp(i, sc, pri) {
+    const k = bkey(i, sc); const c = S.bmp.get(k); if (c) return Promise.resolve(c);
+    if (S.bmpP.has(k)) return S.bmpP.get(k);
+    const my = S;
+    const pr = new Promise((res, rej) => enqueue({
+      pri: () => (pri != null ? pri : 1) + Math.abs(i - (S ? S.cur : 0)) / 1000, dead: () => S !== my,
+      fn: async () => {
+        try {
+          const { pg } = await pdfPage(i); if (S !== my) return rej(new Error('cancel'));
+          const vpt = pg.getViewport({ scale: sc });
+          const cv = document.createElement('canvas'); cv.width = Math.ceil(vpt.width); cv.height = Math.ceil(vpt.height);
+          const ctx = cv.getContext('2d', { alpha: false }); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+          await pg.render({ canvasContext: ctx, viewport: vpt, intent: 'display', annotationMode: 0 }).promise;
+          if (S !== my) return rej(new Error('cancel'));
+          cv._k = k; S.bmp.set(k, cv); res(cv);
+        } catch (e) { rej(e); } finally { my.bmpP.delete(k); }
+      }
+    }));
+    S.bmpP.set(k, pr); pr.catch(() => { }); return pr;
+  }
+  function place(o, c, sc) {
+    if (o.base === c) return;
+    c.className = 'base'; if (c.parentNode && c.parentNode !== o.el) c.parentNode.removeChild(c);
+    o.el.replaceChild(c, o.base); o.base = c; o.rs = sc; o.pending = 0; o.el.classList.add('ok');
+  }
   function renderBase(o) {
-    const want = wantScale(o);
-    let sc = want; const area = PW * sc * PH * sc;
-    if (area > MAX_AREA) sc = Math.sqrt(MAX_AREA / (PW * PH));
+    const sc = scaleFor(o.w);
     if (o.rs && Math.abs(o.rs - sc) / sc < 0.08) return;
     if (o.pending === sc) return;
-    o.pending = sc;
-    const myW = o.w;
-    enqueue({
-      pri: () => (onScreen(o) ? 0 : 1) + Math.abs(o.i - S.cur) / 1000,
-      dead: () => !S || !o.el.isConnected || o.w !== myW,
-      fn: async () => {
-        const { pg } = await pdfPage(o.i);
-        if (!S || !o.el.isConnected) return;
-        const vpt = pg.getViewport({ scale: sc });
-        const c = document.createElement('canvas'); c.width = Math.ceil(vpt.width); c.height = Math.ceil(vpt.height);
-        const ctx = c.getContext('2d', { alpha: false }); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
-        o.task = pg.render({ canvasContext: ctx, viewport: vpt, intent: 'display', annotationMode: 0 });
-        await o.task.promise; o.task = null;
-        if (!S || !o.el.isConnected) return;
-        // intercambio sin parpadeo
-        c.className = 'base'; o.el.replaceChild(c, o.base); o.base = c; o.rs = sc; o.pending = 0;
-        o.el.classList.add('ok');
-        if (onScreen(o)) renderDetail(o);
-      }
-    });
+    const ready = S.bmp.get(bkey(o.i, sc)); if (ready) { place(o, ready, sc); return; }
+    o.pending = sc; const myW = o.w;
+    getBmp(o.i, sc, onScreen(o) ? 0 : 1).then(c => {
+      if (!S || !o.el.isConnected || o.w !== myW) return;
+      place(o, c, sc); if (onScreen(o)) renderDetail(o);   // intercambio sin parpadeo
+    }).catch(() => { o.pending = 0; });
   }
   // detalle a resolución completa de la parte visible cuando la página ampliada supera el lienzo base
   function renderDetail(o) {
@@ -355,7 +375,153 @@
   function step(d) {
     if (S.mode === 'scroll') { const o = S.pages[Math.max(0, Math.min(S.n - 1, S.cur + d))]; S.vp.scrollTo({ top: o.el.offsetTop - 12, behavior: 'smooth' }); return; }
     const sp = spreads(); const k = spreadOf(S.cur) + d; if (k < 0 || k >= sp.length) return;
+    if (canFlip()) { flipTo(d); return; }
     S.cur = sp[k][0]; layoutPages(); S.vp.scrollTo(0, 0); updateHeader(); pill();
+  }
+
+  /* ---------- hoja que pasa (page flip) ----------
+     La hoja se dobla por una línea que sigue a la esquina; la parte que gira muestra el reverso
+     (la página siguiente en doble página, el papel visto al trasluz en página individual), con sombra
+     proyectada, brillo de la curvatura y sombra del lomo. Se dibuja en un lienzo encima de las páginas
+     con los mismos dibujos ya preparados, así que no hay pantallas negras ni esperas. */
+  const reduced = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } };
+  function canFlip() { return S && S.mode !== 'scroll' && S.z <= 1.01 && !reduced() && S.pw > 0; }
+  const leftOf = s => s.length === 2 ? s[0] : (s[0] === 0 ? null : s[0]);
+  const rightOf = s => s.length === 2 ? s[1] : (s[0] === 0 ? 0 : null);
+  function flipGeom() {
+    const W = S.pw, H = S.ph;
+    const ref = S.mode === 'double' ? S.wrap : (S.pages[0] && S.pages[0].el); if (!ref) return null;
+    const r = ref.getBoundingClientRect(), v = S.vp.getBoundingClientRect();
+    return { W, H, spX: (S.mode === 'double' ? r.left + W : r.left) - v.left, top: r.top - v.top, vw: v.width, vh: v.height, vl: v.left, vt: v.top };
+  }
+  function white(W, H) { const c = document.createElement('canvas'); c.width = 4; c.height = 4; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 4, 4); return c; }
+  // páginas que intervienen al pasar de la hoja fk a la hoja tk (siempre hacia delante; hacia atrás = al revés)
+  function flipPages(fk, tk) {
+    const sp = spreads(), A = sp[fk], B = sp[tk];
+    if (S.mode === 'double') return { front: rightOf(A), back: leftOf(B), under: rightOf(B), left: leftOf(A), dbl: true };
+    return { front: A[0], back: null, under: B[0], left: null, dbl: false };
+  }
+  function flipImgs(pg) {
+    const sc = scaleFor(S.pw), out = {}, wait = [];
+    for (const k of ['front', 'back', 'under', 'left']) {
+      const i = pg[k]; if (i == null) { out[k] = null; continue; }
+      const c = S.bmp.get(bkey(i, sc)); if (c) out[k] = c;
+      else { out[k] = white(); out[k]._ph = 1; wait.push(getBmp(i, sc, 0).then(cv => { out[k] = cv; if (S && S.flip) S.flip.dirty = true; }).catch(() => { })); }
+    }
+    return { out, ready: Promise.all(wait) };
+  }
+  function clipPoly(poly, f) { // Sutherland–Hodgman con un semiplano (f(p) >= 0)
+    const out = []; for (let i = 0; i < poly.length; i++) { const a = poly[i], b = poly[(i + 1) % poly.length], fa = f(a), fb = f(b);
+      if (fa >= 0) out.push(a); if ((fa >= 0) !== (fb >= 0)) { const t = fa / (fa - fb); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); } }
+    return out;
+  }
+  function pathOf(ctx, poly) { ctx.beginPath(); poly.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); }
+  function clampP(P, W, H, yc) {
+    let [x, y] = P; const s1 = [0, yc], s2 = [0, H - yc], D = Math.hypot(W, H);
+    let dx = x - s1[0], dy = y - s1[1], d = Math.hypot(dx, dy); if (d > W) { x = s1[0] + dx * W / d; y = s1[1] + dy * W / d; }
+    dx = x - s2[0]; dy = y - s2[1]; d = Math.hypot(dx, dy); if (d > D) { x = s2[0] + dx * D / d; y = s2[1] + dy * D / d; }
+    return [x, y];
+  }
+  function drawFlip(F, P) {
+    const { ctx, g, d } = F, W = g.W, H = g.H, I = F.imgs, yc = F.yc;
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, F.cv.width, F.cv.height);
+    ctx.setTransform(d, 0, 0, d, d * g.spX, d * g.top);
+    // sombra general del libro
+    ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = 40 * d; ctx.shadowOffsetY = 14 * d; ctx.fillStyle = '#fff';
+    if (I.left) ctx.fillRect(-W, 0, W, H); if (I.under) ctx.fillRect(0, 0, W, H); ctx.restore();
+    if (I.left) ctx.drawImage(I.left, -W, 0, W, H);
+    if (I.under) ctx.drawImage(I.under, 0, 0, W, H);
+    P = clampP(P, W, H, yc);
+    const C = [W, yc], vx = P[0] - C[0], vy = P[1] - C[1], L = Math.hypot(vx, vy);
+    const R = [[0, 0], [W, 0], [W, H], [0, H]];
+    if (L < 0.5) { ctx.drawImage(I.front, 0, 0, W, H); spine(F); return; }
+    const n = [vx / L, vy / L], M = [(C[0] + P[0]) / 2, (C[1] + P[1]) / 2];
+    const side = p => (p[0] - M[0]) * n[0] + (p[1] - M[1]) * n[1];
+    const frontP = clipPoly(R, side), turned = clipPoly(R, p => -side(p));
+    const refl = p => { const k = 2 * side(p); return [p[0] - k * n[0], p[1] - k * n[1]]; };
+    const flap = turned.map(refl);
+    const sw = Math.min(W * 0.18, 18 + L * 0.22);
+    // sombra que proyecta la hoja sobre la página que aparece
+    if (turned.length > 2 && I.under) { ctx.save(); pathOf(ctx, turned); ctx.clip(); const gr = ctx.createLinearGradient(M[0], M[1], M[0] - n[0] * sw * 1.6, M[1] - n[1] * sw * 1.6); gr.addColorStop(0, 'rgba(0,0,0,.42)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = gr; ctx.fillRect(-W, -H, 3 * W, 3 * H); ctx.restore(); }
+    // parte de la hoja que aún no ha girado (con su contenido)
+    if (frontP.length > 2) { ctx.save(); pathOf(ctx, frontP); ctx.clip(); ctx.drawImage(I.front, 0, 0, W, H);
+      const gr = ctx.createLinearGradient(M[0], M[1], M[0] + n[0] * sw, M[1] + n[1] * sw); gr.addColorStop(0, 'rgba(0,0,0,.2)'); gr.addColorStop(0.5, 'rgba(0,0,0,.05)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = gr; ctx.fillRect(-W, -H, 3 * W, 3 * H); ctx.restore(); }
+    spine(F);
+    if (flap.length > 2) {
+      // página individual: la hoja se desvanece al pasar el lomo (no hay página izquierda donde apoyarse)
+      const fa = F.pg.dbl ? 1 : Math.max(0, Math.min(1, (P[0] + W) / (W * 0.75)));
+      ctx.save(); ctx.globalAlpha = fa;
+      // sombra de la hoja levantada
+      ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.38)'; ctx.shadowBlur = Math.min(34, 8 + L * 0.06) * d; ctx.fillStyle = '#fff'; pathOf(ctx, flap); ctx.fill(); ctx.restore();
+      ctx.save(); pathOf(ctx, flap); ctx.clip();
+      // reflejo respecto a la línea de doblez (A = I - 2nnᵀ, b = 2(M·n)n)
+      const a = 1 - 2 * n[0] * n[0], b = -2 * n[0] * n[1], c2 = -2 * n[0] * n[1], d2 = 1 - 2 * n[1] * n[1], mn = 2 * (M[0] * n[0] + M[1] * n[1]);
+      ctx.transform(a, b, c2, d2, mn * n[0], mn * n[1]);
+      if (I.back) { ctx.transform(-1, 0, 0, 1, W, 0); ctx.drawImage(I.back, 0, 0, W, H); }
+      else { ctx.fillStyle = '#fdfcf9'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 0.14; ctx.drawImage(I.front, 0, 0, W, H); ctx.globalAlpha = 1; }
+      ctx.restore();
+      // curvatura: sombra en el doblez, brillo y caída hacia el borde
+      let span = 1; flap.forEach(p => { span = Math.max(span, side(p)); });
+      ctx.save(); pathOf(ctx, flap); ctx.clip();
+      const gr = ctx.createLinearGradient(M[0], M[1], M[0] + n[0] * span, M[1] + n[1] * span);
+      gr.addColorStop(0, 'rgba(0,0,0,.30)'); gr.addColorStop(Math.min(0.12, 14 / span), 'rgba(0,0,0,.06)'); gr.addColorStop(Math.min(0.3, 40 / span + 0.05), 'rgba(255,255,255,.22)');
+      gr.addColorStop(0.7, 'rgba(255,255,255,0)'); gr.addColorStop(1, 'rgba(0,0,0,.08)');
+      ctx.fillStyle = gr; ctx.fillRect(-2 * W, -2 * H, 5 * W, 5 * H); ctx.restore();
+      ctx.save(); pathOf(ctx, flap); ctx.strokeStyle = 'rgba(0,0,0,.12)'; ctx.lineWidth = 1 / d; ctx.stroke(); ctx.restore();
+      ctx.restore();
+    }
+  }
+  function spine(F) {
+    if (!F.pg.dbl) return; const { ctx, g } = F, H = g.H;
+    const gr = ctx.createLinearGradient(-26, 0, 26, 0); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(0.42, 'rgba(0,0,0,.10)'); gr.addColorStop(0.5, 'rgba(0,0,0,.26)'); gr.addColorStop(0.58, 'rgba(0,0,0,.10)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = gr; ctx.fillRect(-26, 0, 52, H);
+  }
+  // prepara una hoja que pasa; dir +1 adelante, -1 atrás
+  function flipStart(dir, yc) {
+    const sp = spreads(), k = spreadOf(S.cur), kt = k + dir; if (kt < 0 || kt >= sp.length) return null;
+    const fk = dir > 0 ? k : kt, tk = dir > 0 ? kt : k, pg = flipPages(fk, tk);
+    if (pg.front == null) return null;
+    const g = flipGeom(); if (!g) return null;
+    const { out, ready } = flipImgs(pg);
+    const cv = document.createElement('canvas'); cv.className = 'bk-flip';
+    const d = Math.min(DPR(), 2); cv.width = Math.round(g.vw * d); cv.height = Math.round(g.vh * d);
+    cv.style.cssText = `left:${g.vl}px;top:${g.vt}px;width:${g.vw}px;height:${g.vh}px`;
+    S.root.appendChild(cv);
+    const F = { dir, kt, pg, g, cv, ctx: cv.getContext('2d'), d, imgs: out, ready, yc: yc == null ? g.H : yc, P: null, dirty: true, raf: 0 };
+    F.P = dir > 0 ? [g.W, F.yc] : [-g.W, F.yc];
+    S.flip = F; S.stage.style.visibility = 'hidden';
+    const loop = () => { if (S && S.flip === F) { if (F.dirty) { F.dirty = false; drawFlip(F, F.P); } F.raf = requestAnimationFrame(loop); } };
+    loop();
+    return F;
+  }
+  function flipEnd(F, done) {
+    cancelAnimationFrame(F.raf);
+    if (done) { S.cur = spreads()[F.kt][0]; layoutPages(); S.vp.scrollTo(0, 0); updateHeader(); pill(); }
+    S.stage.style.visibility = '';
+    // quitar el lienzo cuando las páginas reales ya están pintadas
+    requestAnimationFrame(() => requestAnimationFrame(() => { F.cv.remove(); if (S && S.flip === F) S.flip = null; if (S && S.flipQ) { const q = S.flipQ; S.flipQ = 0; const dd = Math.sign(q); if (Math.abs(q) > 1) S.flipQ = q - dd; step(dd); } }));
+  }
+  function animateP(F, to, ms, cb) {
+    const from = F.P.slice(), t0 = performance.now(), lift = F.auto ? F.g.H * 0.05 : 0, up = F.yc > F.g.H / 2 ? -1 : 1;
+    const ease = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    const tick = now => {
+      if (!S || S.flip !== F) return;
+      const t = Math.min(1, (now - t0) / ms), e = ease(t);
+      F.P = [from[0] + (to[0] - from[0]) * e, from[1] + (to[1] - from[1]) * e + up * lift * Math.sin(Math.PI * t)]; F.dirty = true;
+      if (t < 1) requestAnimationFrame(tick); else cb();
+    };
+    requestAnimationFrame(tick);
+  }
+  async function flipTo(dir) {
+    if (S.flip) { S.flipQ = (S.flipQ || 0) + dir; return; }
+    const sp = spreads(), k = spreadOf(S.cur) + dir;
+    if (k < 0 || k >= sp.length) return;
+    const F = flipStart(dir); if (!F) { S.cur = sp[k][0]; layoutPages(); updateHeader(); pill(); return; }
+    F.auto = true;
+    await Promise.race([F.ready, new Promise(r => setTimeout(r, 900))]);
+    if (!S || S.flip !== F) return;
+    const target = dir > 0 ? [-F.g.W, F.yc] : [F.g.W, F.yc];
+    animateP(F, target, S.flipQ ? 380 : 640, () => flipEnd(F, true));
   }
   function setMode(m, isAuto) {
     if (!isAuto) S.auto = false;
@@ -532,7 +698,7 @@
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pts.size === 2) {
         const [a, b] = [...pts.values()]; const r = vp.getBoundingClientRect();
-        if (drag && drag.moved) { S.stage.style.transition = ''; S.stage.style.transform = ''; }
+        if (drag && drag.F) { const F = drag.F; F.P = F.dir > 0 ? [F.g.W, F.yc] : [-F.g.W, F.yc]; F.dirty = true; flipEnd(F, false); }
         drag = null; clearTimeout(tapT);
         pinch = { d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, z0: S.z, cx: (a.x + b.x) / 2 - r.left, cy: (a.y + b.y) / 2 - r.top, mx: 0, my: 0, sc: 1 };
         S.stage.style.transition = '';
@@ -555,10 +721,15 @@
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       if (!drag.moved && Math.hypot(dx, dy) > 8) { drag.moved = true; drag.horiz = Math.abs(dx) > Math.abs(dy); clearTimeout(tapT); }
       if (!drag.moved) return;
-      if (canSwipe() && !drag.mouse && drag.horiz) {
-        // la doble página sigue al dedo
-        const atEnd = (dx < 0 && spreadOf(S.cur) >= spreads().length - 1) || (dx > 0 && spreadOf(S.cur) <= 0);
-        S.stage.style.transition = ''; S.stage.style.transform = `translateX(${atEnd ? dx * 0.25 : dx}px)`;
+      if (canSwipe() && drag.horiz && canFlip()) {
+        // la hoja sigue al dedo (desde la esquina más cercana)
+        if (!drag.F && !drag.noflip) {
+          if (S.flip) { drag.noflip = true; return; }
+          const g0 = flipGeom(); const yc = g0 && (drag.y - g0.vt - g0.top) < g0.H / 2 ? 0 : (g0 ? g0.H : 0);
+          drag.F = flipStart(dx < 0 ? 1 : -1, yc); if (!drag.F) { drag.noflip = true; return; }
+          drag.P0 = drag.F.P.slice();
+        }
+        if (drag.F) { drag.F.P = [drag.P0[0] + dx * (S.mode === 'double' ? 1 : 1.1), drag.P0[1] + dy * 0.6]; drag.F.dirty = true; drag.lastX = e.clientX; drag.lastT = Date.now(); }
       } else if (drag.mouse && S.z > 1.01) {
         vp.scrollLeft = drag.sl - dx; vp.scrollTop = drag.st - dy; vp.classList.add('grab');
       }
@@ -580,27 +751,24 @@
       if (!drag || pts.size) return;
       const d = drag; drag = null;
       const dx = e.clientX - d.x, dy = e.clientY - d.y, dt = Math.max(1, Date.now() - d.t);
-      if (d.moved && canSwipe() && !d.mouse && d.horiz) {
-        const W = vp.clientWidth, fast = Math.abs(dx) / dt > 0.45;
-        const dir = dx < 0 ? 1 : -1, k = spreadOf(S.cur) + dir, ok = k >= 0 && k < spreads().length;
-        if (ok && (Math.abs(dx) > W * 0.18 || (fast && Math.abs(dx) > 30))) {
-          S.stage.style.transition = 'transform .18s ease-out'; S.stage.style.transform = `translateX(${-dir * W}px)`;
-          setTimeout(() => {
-            if (!S) return;
-            S.stage.style.transition = ''; S.stage.style.transform = `translateX(${dir * W * 0.35}px)`;
-            step(dir);
-            requestAnimationFrame(() => { if (!S) return; S.stage.style.transition = 'transform .2s ease-out'; S.stage.style.transform = ''; setTimeout(() => { if (S) S.stage.style.transition = ''; }, 220); });
-          }, 170);
-        } else { S.stage.style.transition = 'transform .2s ease-out'; S.stage.style.transform = ''; setTimeout(() => { if (S) S.stage.style.transition = ''; }, 220); }
+      if (d.F) {
+        const F = d.F, W = F.g.W, fast = Math.abs(dx) / dt > 0.45 && Math.abs(dx) > 30;
+        const fwd = F.dir > 0, P = clampP(F.P, W, F.g.H, F.yc);
+        const complete = fwd ? (P[0] < W * 0.35 || (fast && dx < 0)) : (P[0] > -W * 0.35 || (fast && dx > 0));
+        const back = fwd ? [W, F.yc] : [-W, F.yc], fin = fwd ? [-W, F.yc] : [W, F.yc];
+        const to = complete ? fin : back, dist = Math.hypot(to[0] - P[0], to[1] - P[1]);
+        F.P = P; animateP(F, to, Math.max(170, Math.min(460, dist / W * 380)), () => flipEnd(F, complete));
         return;
       }
+      if (d.moved && canSwipe() && d.horiz && !d.noflip && !canFlip()) { const dir = dx < 0 ? 1 : -1; if (Math.abs(dx) > 40) step(dir); return; }
+      if (d.moved && d.noflip) return;
       if (!d.moved) {
         const now = Date.now(), r = vp.getBoundingClientRect();
         if (now - lastTap < 320) { clearTimeout(tapT); lastTap = 0; zoomTo(S.z > 1.01 ? 1 : 2.2, e.clientX - r.left, e.clientY - r.top); }
         else { lastTap = now; tapT = setTimeout(() => { if (S) toggleBar(); }, 330); }
       }
     };
-    vp.addEventListener('pointerup', end); vp.addEventListener('pointercancel', e => { if (drag && drag.moved) { S.stage.style.transition = 'transform .2s'; S.stage.style.transform = ''; } end(e); });
+    vp.addEventListener('pointerup', end); vp.addEventListener('pointercancel', e => { if (drag && drag.F) { const F = drag.F; drag = null; pts.delete(e.pointerId); animateP(F, F.dir > 0 ? [F.g.W, F.yc] : [-F.g.W, F.yc], 220, () => flipEnd(F, false)); return; } end(e); });
     vp.addEventListener('scroll', () => { if (S && S.barOn && S.mode === 'scroll') hideBarSoon(1500); }, { passive: true });
     // Safari (gesturestart) — evitar el zoom de la página entera
     ['gesturestart', 'gesturechange'].forEach(t => vp.addEventListener(t, e => e.preventDefault(), { passive: false }));
