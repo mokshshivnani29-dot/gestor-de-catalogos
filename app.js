@@ -1,7 +1,7 @@
 /* Nathsiv · Gestor de catálogos — aplicación */
 'use strict';
 (function () {
-const APP_VER = '1.2.0';
+const APP_VER = '1.4.0';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -58,7 +58,8 @@ const urlCache = new Map();
 async function assetURL(k, type) {
   if (urlCache.has(k)) return urlCache.get(k);
   const b = await asset(k); if (!b) return '';
-  const u = URL.createObjectURL(new Blob([b], { type: type || 'image/jpeg' })); urlCache.set(k, u); return u;
+  const t = b[0] === 0x89 && b[1] === 0x50 ? 'image/png' : b[0] === 0xFF && b[1] === 0xD8 ? 'image/jpeg' : (type || 'image/jpeg');
+  const u = URL.createObjectURL(new Blob([b], { type: t })); urlCache.set(k, u); return u;
 }
 function thumbKey(p) {
   if (p.photoNew) return 'photos/' + p.photoNew;
@@ -194,6 +195,7 @@ function addProduct(c, targets) {
     photo: null, photoNew: c.photoNew || null, ppp: c.ppp || 0, logo: c.logo || null, bt: c.bt || [],
     inC: targets.includes('C'), inG: targets.includes('G'), inN: targets.includes('N'), dirty: true
   };
+  if (c.pend && c.pend.length) p.pend = c.pend.slice();
   if (p.inN && c.nov == null) p.nov = true;
   const at = placeIndex(p);
   const nb = D.map.get(D.order[at - 1]) || D.map.get(D.order[at]);
@@ -266,8 +268,9 @@ function initUI() {
   $('#fCat').onchange = () => { plimit = 60; renderProducts(); };
   $('#fIn').onchange = () => { plimit = 60; renderProducts(); };
   $('#moreBtn').onclick = () => { plimit += 80; renderProducts(); };
-  $('#newProd').onclick = () => openEditor(null);
+  $('#newProd').onclick = () => { const a = $('#addPanel'); a.scrollIntoView({ behavior: 'smooth', block: 'start' }); a.classList.add('flash'); setTimeout(() => a.classList.remove('flash'), 900); };
   $('#manualBtn').onclick = () => openEditor(null);
+  $('#photoIn').onchange = ev => { const f = ev.target.files[0]; ev.target.value = ''; if (f) newFromPhoto(f); };
   $('#selClear').onclick = () => { SEL.clear(); renderProducts(); };
   $('#selDel').onclick = () => askDelete(Array.from(SEL));
   $('#selCats').onclick = () => askCats(Array.from(SEL));
@@ -290,6 +293,7 @@ function initUI() {
   for (const k of KEYS) { const el = $('#nm' + k); el.value = SET.names[k] || defName(k); el.onchange = () => { SET.names[k] = el.value.trim(); saveSettings(); renderCats(); }; }
   $('#nmDate').value = SET.date || ''; $('#nmDate').onchange = () => { SET.date = $('#nmDate').value.trim(); saveSettings(); renderCats(); };
   $('#preload').onclick = preloadAll;
+  $('#askFsReset').onclick = () => { try { localStorage.removeItem('nsvFullscreen'); } catch (e) { } toast('El modo libro volverá a preguntar'); };
   $('#resetAll').onclick = resetAll;
   $('#modal').addEventListener('click', e => { if (e.target.id === 'modal' && !$('#modal').dataset.lock) closeModal(); });
   const fc = $('#fCat'); structure(S).forEach(c => fc.insertAdjacentHTML('beforeend', `<option>${esc(c.t)}</option>`));
@@ -422,7 +426,7 @@ function renderProducts() {
       <img alt="" loading="lazy">
       <div><div class="t1"><span class="num">${p.n}</span>${esc((p.codes || []).map(c => c.t).join(' · ') || '(sin código)')}</div>
       <div class="t2">${esc((p.desc || []).map(d => d.t).join(' ')).slice(0, 140)}</div>
-      <div class="chips">${KEYS.map(k => `<span class="chip ${p[INK[k]] ? 'on' : ''}">${k === 'C' ? 'G+N' : k === 'G' ? 'General' : 'Novedades'}</span>`).join('')}<span class="chip">${esc(p.sec || '')}</span>${p.brand ? `<span class="chip">${esc(p.brand)}</span>` : ''}${st ? `<span class="chip ${st.c}">${st.t}</span>` : ''}</div></div>
+      <div class="chips">${KEYS.map(k => `<span class="chip ${p[INK[k]] ? 'on' : ''}">${k === 'C' ? 'G+N' : k === 'G' ? 'General' : 'Novedades'}</span>`).join('')}<span class="chip">${esc(p.sec || '')}</span>${p.brand ? `<span class="chip">${esc(p.brand)}</span>` : ''}${st ? `<span class="chip ${st.c}">${st.t}</span>` : ''}${p.pend && p.pend.length ? '<span class="chip warn">Pendiente de confirmar</span>' : ''}</div></div>
       <div class="price">${esc((p.prices || []).join(' / '))}</div>`;
     const img = el.querySelector('img'); const tk = thumbKey(p);
     if (tk) assetURL(tk, 'image/jpeg').then(u => { if (u) img.src = u; });
@@ -457,9 +461,9 @@ function askTargets(title, defaults, extraHtml) {
 }
 
 /* ---------- Editor de artículo ---------- */
-async function openEditor(id, cand, onSave) {
+async function openEditor(id, cand, onSave, auto) {
   const isNew = !id; const p0 = id ? D.map.get(id) : (cand || blankCand());
-  const p = clone(p0);
+  const p = clone(p0); delete p._photoBlob; if (p0._photoBlob instanceof Blob) p._photoBlob = p0._photoBlob; if (auto && auto.blob) p._photoBlob = auto.blob;
   if (!p.codes.length) p.codes.push({ t: '', r: 0 });
   if (!p.desc.length) p.desc.push({ t: '', r: 0, h: 0 });
   if (!p.prices.length) p.prices.push('');
@@ -471,11 +475,13 @@ async function openEditor(id, cand, onSave) {
   openModal(`<h2>${isNew ? 'Nuevo artículo' : `Artículo nº ${p.n}`}</h2>
   <div class="ed">
     <div>
-      <div class="phbig" id="edPh"><span class="muted small">Sin foto</span></div>
-      <div class="row gap wrap" style="margin-top:8px"><label class="btn sm">Cambiar foto<input type="file" accept="image/*" id="edPhIn" hidden></label>${!isNew ? `<span class="muted small">${p.ppp ? p.ppp + ' ppp en catálogo' : ''}</span>` : ''}</div>
+      <div class="phbig" id="edPh" title="Tocar para recortar, ampliar o girar"><span class="muted small">Sin foto</span></div>
+      <div class="phbtns"><button class="btn sm" id="edPhEd" type="button">Recortar / girar…</button><label class="btn sm">${isNew ? 'Elegir foto' : 'Cambiar foto'}<input type="file" accept="image/*" id="edPhIn" hidden></label></div>
+      <div class="muted small" id="edPhInfo" style="margin-top:4px">${!isNew && p.ppp ? p.ppp + ' ppp en catálogo' : ''}</div>
       ${!isNew ? `<p class="small muted" style="margin-top:12px">Aparece en: ${where.map(k => KNAME[k]).join(', ') || '—'}</p>` : ''}
     </div>
     <div class="lines">
+      <div id="edAf"></div>
       <div class="grid2">
         <label>Categoría<select id="edCat">${cats.map(c => `<option ${c === p.cat ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
         <label>Sección<input id="edSec" list="secList" value="${esc(p.sec || '')}"><datalist id="secList"></datalist></label>
@@ -510,15 +516,62 @@ async function openEditor(id, cand, onSave) {
     box.appendChild(add);
   };
   lineEd($('#edCodes'), p.codes, 'code'); lineEd($('#edDesc'), p.desc, 'desc'); lineEd($('#edEan'), p.ean, 'plain'); lineEd($('#edPr'), p.prices, 'plain');
+  const photoBlob = async () => {
+    if (p._photoBlob) return p._photoBlob;
+    const k = p.photoNew ? 'photos/' + p.photoNew : p.photo ? 'photos/' + p.photo : null; if (!k) return null;
+    const b = await asset(k); if (!b) return null; return new Blob([b], { type: b[0] === 0x89 ? 'image/png' : 'image/jpeg' });
+  };
   const showPh = async () => {
     const box = $('#edPh'); let u = '';
     if (p._photoURL) u = p._photoURL;
     else if (p.photoNew) u = await assetURL('photos/' + p.photoNew, 'image/jpeg');
     else if (p.photo) u = await assetURL('photos/' + p.photo, p.photo.endsWith('.png') ? 'image/png' : 'image/jpeg');
-    box.innerHTML = u ? `<img src="${u}" alt="">` : '<span class="muted small">Sin foto</span>';
+    box.innerHTML = u ? `<img src="${u}" alt="Foto del artículo">` : '<span class="muted small">Sin foto · toca «Elegir foto»</span>';
+    const img = box.querySelector('img'); if (img) img.onload = () => { $('#edPhInfo') && ($('#edPhInfo').textContent = `${img.naturalWidth} × ${img.naturalHeight} px` + (p.ppp ? ` · ${p.ppp} ppp en catálogo` : '')); };
   };
   showPh();
-  $('#edPhIn').onchange = async e => { const f = e.target.files[0]; if (!f) return; const k = await storeImage(f, 'u/'); p.photoNew = k.key; p.ppp = 0; p._photoURL = URL.createObjectURL(new Blob([k.bytes])); showPh(); };
+  const setPhoto = async (fileOrBlob, why) => {
+    const k = await storeImage(fileOrBlob, 'u/'); p.photoNew = k.key; p.ppp = 0;
+    p._photoBlob = new Blob([k.bytes], { type: k.bytes[0] === 0x89 ? 'image/png' : 'image/jpeg' }); p._photoURL = URL.createObjectURL(p._photoBlob);
+    urlCache.set('photos/' + k.key, p._photoURL); await showPh();
+    if (k.info && !k.info.kept && k.info.why) toast('Foto preparada: ' + k.info.why, 4500); else if (why) toast(why);
+  };
+  const editPh = async () => { const b = await photoBlob(); if (!b) return toast('Primero elige una foto'); const r = await NSPhoto.edit(b); if (r && !r.unchanged) await setPhoto(r.blob, `Foto editada · ${r.w} × ${r.h} px`); };
+  $('#edPh').onclick = editPh; $('#edPhEd').onclick = editPh;
+  $('#edPhIn').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; await setPhoto(f); if (isNew) runAuto(p._photoBlob, f.name); };
+  /* ---- autorrellenado ---- */
+  const CONF = {}; const LAB = { brand: '#edBrand', sec: '#edSec', caja: '#edCaja' };
+  const chip = (k, lvl) => { CONF[k] = lvl; const host = { brand: $('#edBrand'), sec: $('#edSec'), caja: $('#edCaja'), cat: $('#edCat') }[k]; let lab = host ? host.closest('label') : k === 'codes' ? $('#edCodes').previousElementSibling : k === 'desc' ? $('#edDesc').previousElementSibling : null; if (!lab) return; let c = lab.querySelector(':scope > .cf'); if (!c) { c = document.createElement('span'); c.className = 'cf'; lab.insertBefore(c, lab.firstChild && lab.firstChild.nodeType === 3 ? lab.firstChild.nextSibling : lab.firstChild); }
+    c.className = 'cf ' + lvl; c.textContent = { ok: 'Leído', check: 'Revisar', none: 'Pendiente', conf: 'Confirmado', man: 'A mano' }[lvl]; (host || lab).closest('label, div') && lab.classList.toggle('need', lvl === 'check' || lvl === 'none'); };
+  const touched = new Set();
+  const markTouch = k => { touched.add(k); if (CONF[k] && CONF[k] !== 'ok') chip(k, 'conf'); };
+  ['brand', 'sec', 'caja'].forEach(k => $(LAB[k]).addEventListener('input', () => markTouch(k)));
+  $('#edCat').addEventListener('change', () => markTouch('sec'));
+  $('#edCodes').addEventListener('input', () => markTouch('codes')); $('#edDesc').addEventListener('input', () => markTouch('desc'));
+  async function runAuto(blob, name) {
+    if (!blob || !window.NSAuto) return;
+    const box = $('#edAf'); if (!box) return;
+    box.innerHTML = `<div class="af"><b>Analizando la foto…</b> <span id="afSt">Preparando</span><div class="afbar"><i id="afBar"></i></div></div>`;
+    let vis = null; try { if (!window.__VIS) window.__VIS = fetch('data/vis.json').then(r => r.json()).catch(() => null); vis = await window.__VIS; } catch (e) { }
+    let r; try { r = await NSAuto.analyze(blob, { prods: prodsOf(D), structure: structure(), vis, fileName: name, onProgress: (t, v) => { const s = $('#afSt'), b = $('#afBar'); if (s) s.textContent = t; if (b) b.style.width = v + '%'; } }); }
+    catch (e) { box.innerHTML = `<div class="af">No se pudo analizar la foto: ${esc(e.message || e)}. Rellena los datos a mano.</div>`; return; }
+    window.__AFR = r; if (!document.body.contains(box)) return;
+    const put = (k, v) => { if (touched.has(k) || !v) return false; return true; };
+    if (put('brand', r.brand)) { $('#edBrand').value = r.brand; if (!p.logo) { const lg = brandLogos(r.brand); if (lg[0]) p.logo = lg[0]; } $('#edBrand').dispatchEvent(new Event('change')); }
+    if (put('sec', r.sec)) { if (r.cat && cats.includes(r.cat)) { $('#edCat').value = r.cat; secList(); } $('#edSec').value = r.sec; }
+    if (put('caja', r.caja)) $('#edCaja').value = r.caja;
+    if (put('codes', r.codes.length)) { p.codes.splice(0, p.codes.length, ...r.codes.map(t => ({ t, r: 0 }))); lineEd($('#edCodes'), p.codes, 'code'); }
+    if (put('desc', r.desc.length)) { p.desc.splice(0, p.desc.length, ...r.desc.map(t => ({ t, r: 0, h: 0 }))); lineEd($('#edDesc'), p.desc, 'desc'); }
+    ['brand', 'codes', 'sec', 'desc', 'caja'].forEach(k => { if (!touched.has(k)) chip(k, r.conf[k]); });
+    $$('#edEan input[type=text], #edPr input[type=text]').forEach(i => { i.placeholder = 'Escribir a mano'; });
+    const pend = ['brand', 'codes', 'sec', 'desc', 'caja'].filter(k => CONF[k] === 'check' || CONF[k] === 'none');
+    const NAME = { brand: 'marca', codes: 'modelo', sec: 'categoría/sección', desc: 'descripción', caja: 'caja' };
+    box.innerHTML = `<div class="af${r.dupId ? ' dup' : ''}"><b>${r.dupId ? 'Posible artículo repetido.' : 'Datos rellenados desde la foto.'}</b> ${pend.length ? 'Revisa lo marcado: ' + pend.map(k => NAME[k]).join(', ') + '.' : 'Todo coincide con el catálogo.'} El precio y el EAN se escriben a mano.
+      ${r.dupId || r.near ? `<div style="margin-top:6px"><button class="btn sm" id="afOpen" type="button">${r.dupId ? 'Abrir el artículo existente' : 'Abrir el artículo parecido (nº ' + (D.map.get(r.near) || {}).n + ')'}</button></div>` : ''}
+      <details><summary>Cómo se ha rellenado</summary><ul>${r.notes.map(n => `<li>${esc(n)}</li>`).join('')}${r.text ? `<li>Texto leído: «${esc(r.text.slice(0, 220))}${r.text.length > 220 ? '…' : ''}»</li>` : ''}</ul></details></div>`;
+    if ((r.dupId || r.near) && $('#afOpen')) $('#afOpen').onclick = () => { closeModal(); openEditor(r.dupId || r.near); };
+  }
+  if (auto && auto.blob) { setTimeout(() => runAuto(auto.blob, auto.name), 0); }
   const showLogos = async () => {
     const box = $('#edLogos'); box.innerHTML = '';
     const ks = brandLogos($('#edBrand').value).slice(0, 6);
@@ -539,6 +592,7 @@ async function openEditor(id, cand, onSave) {
       ean: p.ean.map(e => String(e).trim()).filter(Boolean), prices: p.prices.map(normPrice).filter(Boolean), nov: $('#edNov').checked, dot: $('#edDot').checked, logo: p.logo, photoNew: p.photoNew || null, ppp: p.ppp
     };
     if (out.caja && /^\d+$/.test(out.caja)) out.caja = 'CAJA ' + out.caja;
+    if (Object.keys(CONF).length) { const pend = ['brand', 'codes', 'sec', 'desc', 'caja'].filter(k => CONF[k] === 'check' || CONF[k] === 'none'); out.pend = pend.length ? pend : null; }
     if (!isNew && out.photoNew && out.photoNew !== p0.photoNew) { out.phC = null; out.phG = null; out.phN = null; }
     if (!out.codes.length) return toast('Falta el código del modelo');
     if (onSave) { closeModal(); onSave(Object.assign(p0, out)); return; }
@@ -571,6 +625,14 @@ async function openEditor(id, cand, onSave) {
     }
   };
 }
+async function newFromPhoto(f) {
+  let k; try { k = await storeImage(f, 'u/'); } catch (e) { return toast('No se pudo abrir la foto: ' + (e.message || e), 5000); }
+  const blob = new Blob([k.bytes], { type: k.bytes[0] === 0x89 ? 'image/png' : 'image/jpeg' });
+  const c = blankCand(); c.photoNew = k.key; c._photoBlob = blob; c._photoURL = URL.createObjectURL(blob); urlCache.set('photos/' + k.key, c._photoURL);
+  if (k.info && !k.info.kept && k.info.why) toast('Foto preparada: ' + k.info.why, 4500);
+  if (window.NSAuto) NSAuto.warm();
+  openEditor(null, c, null, { blob, name: f.name });
+}
 function describePatch(a, patch) {
   const lab = { phC: 'foto G+N', phG: 'foto General', phN: 'foto Novedades', phHist: '', prices: 'precio', desc: 'descripción', codes: 'código', ean: 'EAN', caja: 'caja', nov: 'NOVEDAD', logo: 'logotipo', photoNew: 'foto', cat: 'categoría', sec: 'sección', brand: 'marca', dot: 'punto verde' };
   return Object.keys(patch).filter(k => k !== 'phHist').map(k => {
@@ -581,19 +643,23 @@ function describePatch(a, patch) {
 function normPrice(v) { v = String(v || '').trim().replace(/[€\s]/g, '').replace(',', '.'); if (!v) return ''; const n = parseFloat(v); return isNaN(n) ? v : n.toFixed(2); }
 function blankCand() { return { codes: [], desc: [], ean: [], prices: [], caja: '', brand: '', nov: null, dot: false, logo: null, cat: null, sec: null, tpl: null }; }
 async function storeImage(file, prefix) {
-  let bytes = new Uint8Array(await file.arrayBuffer());
-  let type = file.type;
-  const isJpg = bytes[0] === 0xFF && bytes[1] === 0xD8, isPng = bytes[0] === 0x89 && bytes[1] === 0x50;
-  if (!isJpg && !isPng) { bytes = await toPng(file); type = 'image/png'; }
+  // NSPhoto.prep: JPEG/PNG normales se guardan sin tocar; HEIC, CMYK, giro EXIF o fotos de más de 16 Mpx
+  // (que en el iPad salían en negro) se convierten a resolución completa.
+  let bytes, type, info = null;
+  try { info = await NSPhoto.prep(file); bytes = info.bytes; type = info.type; }
+  catch (e) { bytes = new Uint8Array(await file.arrayBuffer()); type = file.type; if (!(bytes[0] === 0xFF && bytes[1] === 0xD8) && !(bytes[0] === 0x89 && bytes[1] === 0x50)) { bytes = await toPng(file); type = 'image/png'; } }
+  const isJpg = bytes[0] === 0xFF && bytes[1] === 0xD8;
   const h = await sha(bytes);
   const key = prefix + h + (isJpg ? '.jpg' : '.png');
   await IDB.put('blobs', bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), key);
-  return { key, bytes, type };
+  return { key, bytes, type, info };
 }
 async function sha(bytes) { const d = await crypto.subtle.digest('SHA-1', bytes); return Array.from(new Uint8Array(d)).slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join(''); }
 async function toPng(blob) {
-  const bmp = await createImageBitmap(blob); const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
-  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0);
+  const u = URL.createObjectURL(blob); const bmp = new Image(); bmp.src = u; await bmp.decode(); URL.revokeObjectURL(u);
+  const s = Math.min(1, Math.sqrt(16e6 / (bmp.naturalWidth * bmp.naturalHeight)));
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.naturalWidth * s); c.height = Math.round(bmp.naturalHeight * s);
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0, c.width, c.height);
   const b = await new Promise(r => c.toBlob(r, 'image/png')); return new Uint8Array(await b.arrayBuffer());
 }
 
@@ -698,7 +764,7 @@ async function bulkEdit(ids) {
 let STAGE = [];
 async function handleFiles(files) {
   if (!files.length) return;
-  go('imp');
+  go('prod'); $('#addPanel').scrollIntoView({ block: 'start' });
   const box = $('#stage');
   box.insertAdjacentHTML('afterbegin', `<div class="panel" id="impWait"><b>Leyendo ${files.length} archivo(s)…</b></div>`);
   const photos = files.filter(f => /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic)$/i.test(f.name));
@@ -952,7 +1018,21 @@ async function parsePhotos(files) {
     const c = blankCand();
     c._file = f; c._photoOnly = true;
     if (id) { const p = D.map.get(id); c._target = id; c.codes = clone(p.codes); c.desc = clone(p.desc); c.prices = p.prices.slice(); c.cat = p.cat; c.sec = p.sec; c.brand = p.brand; }
-    else { c.codes = [{ t: base.toUpperCase().replace(/\s+/g, '-'), r: 0 }]; Object.assign(c, suggestPlace(c)); }
+    else {
+      c.codes = [{ t: base.toUpperCase().replace(/\s+/g, '-'), r: 0 }]; Object.assign(c, suggestPlace(c));
+      // artículo nuevo: autorrellenado desde la foto
+      if (window.NSAuto) try {
+        const w = $('#impWait'); if (w) w.innerHTML = `<b>Analizando foto ${out.length + 1} de ${files.length}…</b> <span class="muted small">${esc(f.name)}</span>`;
+        if (!window.__VIS) window.__VIS = fetch('data/vis.json').then(r => r.json()).catch(() => null);
+        const r = await NSAuto.analyze(f, { prods: prodsOf(D), structure: structure(), vis: await window.__VIS, fileName: f.name });
+        if (r.codes.length) c.codes = r.codes.map(t => ({ t, r: 0 }));
+        if (r.desc.length) c.desc = r.desc.map(t => ({ t, r: 0, h: 0 }));
+        if (r.brand) { c.brand = r.brand; const lg = brandLogos(c.brand); c.logo = lg[0] || null; }
+        if (r.sec) { c.sec = r.sec; c.cat = r.cat || c.cat; } if (r.caja) c.caja = r.caja;
+        const pend = ['brand', 'codes', 'sec', 'desc', 'caja'].filter(k => r.conf[k] !== 'ok'); c.pend = pend.length ? pend : null; c._af = r;
+        if (r.dupId) { c._photoOnly = false; }
+      } catch (e) { console.warn('autorrellenado', e); }
+    }
     out.push(c);
   }
   return out;
@@ -982,7 +1062,8 @@ function renderStage() {
           <label>Sección<input data-k="sec" value="${esc(c.sec || '')}"></label>
           <label style="grid-column:1/-1">Descripción<textarea data-k="desc">${esc(c.desc.map(x => x.t).join('\n'))}</textarea></label>
         </div>
-        ${c._photoOnly ? (c._target ? `<div class="dup" style="background:var(--okBg);border-color:#BFD8BC">Foto para nº ${D.map.get(c._target).n} · ${esc(D.map.get(c._target).codes[0].t)} — sustituirá la foto actual.</div>` : `<div class="dup">No hay ningún artículo con el código «${esc(c.codes[0].t)}». Se creará un artículo nuevo; completa sus datos.</div>`) : ''}
+        ${c._af ? `<div class="dup" style="background:#FFF8EC;border-color:#E7D3AE">Rellenado desde la foto${c.pend ? ' · revisa: ' + c.pend.map(k => ({ brand: 'marca', codes: 'modelo', sec: 'sección', desc: 'descripción', caja: 'caja' })[k]).join(', ') : ''}. Precio y EAN a mano.</div>` : ''}
+        ${c._photoOnly && !c._af ? (c._target ? `<div class="dup" style="background:var(--okBg);border-color:#BFD8BC">Foto para nº ${D.map.get(c._target).n} · ${esc(D.map.get(c._target).codes[0].t)} — sustituirá la foto actual.</div>` : `<div class="dup">No hay ningún artículo con el código «${esc(c.codes[0].t)}». Se creará un artículo nuevo; completa sus datos.</div>`) : ''}
         ${d ? `<div class="dup">Ya existe: <b>${esc(d.codes.map(x => x.t).join(' / '))}</b> nº ${d.n} en ${catalogsOf(d).map(k => KNAME[k]).join(', ') || 'ningún catálogo'}.
           <select data-dup><option value="upd">Actualizar existente</option>${catalogsOf(d).length < 3 ? '<option value="cats">Añadir a los catálogos que faltan</option><option value="both">Actualizar y añadir</option>' : ''}<option value="skip">Omitir</option></select></div>` : ''}
         <div class="row gap" style="margin-top:6px"><button class="btn sm link" data-ed>Edición completa</button><button class="btn sm link" data-rm>Quitar</button></div></div>`;
@@ -1077,6 +1158,7 @@ function checks(st) {
     if (!p._chg) continue;
     if (!p.photo && !p.photoNew) out.push({ lvl: 'warn', id: p.id, t: `nº ${p.n} ${p.codes[0] ? p.codes[0].t : ''}: sin foto` });
     if (!(p.prices || []).length) out.push({ lvl: 'warn', id: p.id, t: `nº ${p.n}: sin precio de venta` });
+    if (p.pend && p.pend.length) out.push({ lvl: 'warn', id: p.id, t: `nº ${p.n} ${p.codes[0] ? p.codes[0].t : ''}: datos del autorrellenado pendientes de confirmar (${p.pend.map(k => ({ brand: 'marca', codes: 'modelo', sec: 'sección', desc: 'descripción', caja: 'caja' })[k]).join(', ')})` });
     (p.prices || []).forEach(v => { if (!/^\d+\.\d{2}$/.test(v)) out.push({ lvl: 'warn', id: p.id, t: `nº ${p.n}: precio «${v}» con formato raro` }); });
     (p.ean || []).forEach(v => { if (!/^\d{7,14}$/.test(v)) out.push({ lvl: 'warn', id: p.id, t: `nº ${p.n}: EAN «${v}» no numérico` }); });
     if ((p.desc || []).length > 9) out.push({ lvl: 'warn', id: p.id, t: `nº ${p.n}: descripción muy larga (${p.desc.length} líneas), la fila será más alta` });

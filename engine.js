@@ -539,6 +539,6 @@
     return { map: m, count: layout.length, changed: layout.filter(L => L.kind === 'r' && !L.exact).length };
   }
 
-  const API = { build, paginate, pagesOf, autoHeight, rowH, PW, PH };
+  const API = { build, paginate, pagesOf, autoHeight, rowH, layoutPage, measure, PW, PH };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.NSEngine = API;
 })(typeof window !== 'undefined' ? window : globalThis);

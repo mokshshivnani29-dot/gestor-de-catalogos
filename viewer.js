@@ -10,6 +10,11 @@
   const MAX_AREA = 9e6;           // píxeles máximos de un lienzo completo (seguro en iPhone/iPad)
   const MAXZ = 8, MINZ = 0.5;
   let S = null;                   // estado del visor abierto
+  let pendingBack = 0;            // retrocesos del historial lanzados por el propio visor
+  window.addEventListener('popstate', () => {
+    if (pendingBack > 0) { pendingBack--; return; }
+    if (S) { S.hist = false; close(); }
+  });
 
   /* ---------- caché LRU ---------- */
   class LRU {
@@ -57,12 +62,12 @@
   function build() {
     const root = document.createElement('div'); root.id = 'bk'; root.className = 'bk';
     root.innerHTML = `
-    <div class="bk-bar">
-      <button class="bk-b" data-a="close" title="Cerrar (Esc)">✕</button>
+    <button class="bk-back" data-a="close" aria-label="Volver al gestor"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg><span>Volver al gestor</span></button>
+    <div class="bk-bar" id="bkBar">
       <div class="bk-title"><b id="bkName"></b><select id="bkVer" title="Versión"></select></div>
       <div class="bk-grp bk-modes" role="group" aria-label="Vista">
-        <button class="bk-b" data-m="single" title="Página individual">▯</button>
-        <button class="bk-b" data-m="double" title="Doble página">▯▯</button>
+        <button class="bk-b bk-lbl" data-m="single" title="Single Page · una página">Single Page</button>
+        <button class="bk-b bk-lbl" data-m="double" title="Double Page · doble página">Double Page</button>
         <button class="bk-b" data-m="scroll" title="Desplazamiento vertical">☰</button>
       </div>
       <div class="bk-grp">
@@ -78,9 +83,16 @@
       <div class="bk-search"><input id="bkQ" type="search" placeholder="Buscar modelo o referencia" autocomplete="off"><div class="bk-res" id="bkRes" hidden></div></div>
       <div class="bk-grp bk-right">
         <button class="bk-b" data-a="thumbs" title="Miniaturas">▦</button>
-        <button class="bk-b" data-a="full" title="Pantalla completa (F)">⛶</button>
+        <button class="bk-b bk-fs" data-a="full" title="Pantalla completa (F)"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
       </div>
     </div>
+    <div class="bk-pill" id="bkPill" hidden></div>
+    <div class="bk-ask" id="bkAsk" hidden><div class="bk-askbox">
+      <b>¿Ver el catálogo a pantalla completa?</b>
+      <p>Ocupa toda la pantalla. Toca la página para mostrar u ocultar los controles.</p>
+      <label><input type="checkbox" id="bkAskMem"> Recordar mi elección</label>
+      <div><button class="bk-btn" data-ask="no">Ahora no</button><button class="bk-btn pri" data-ask="yes">Pantalla completa</button></div>
+    </div></div>
     <div class="bk-body">
       <aside class="bk-th" id="bkTh" hidden></aside>
       <div class="bk-vp" id="bkVp" tabindex="0"><div class="bk-stage" id="bkStage"></div></div>
@@ -98,7 +110,7 @@
     S = {
       root, vp, stage, key: opts.key, db: opts.db, prods: opts.prods, asset: opts.asset, pdfjs: opts.pdfjs,
       layout: NSEngine.paginate(opts.key, opts.db, opts.prods), versions: opts.versions || [], verId: opts.verId, onVersion: opts.onVersion,
-      mode: opts.mode || (window.innerWidth < 760 ? 'single' : 'double'), cur: 0, z: 1, pages: [],
+      auto: !opts.mode, mode: opts.mode || autoMode(), cur: 0, z: 1, pages: [], barOn: true, fs: false, imm: false,
       bytes: new LRU(48), docs: new LRU(14, v => v.then(o => o.doc.destroy()).catch(() => { })),
       thumbsOn: false, name: opts.title
     };
@@ -114,6 +126,67 @@
     layoutPages();
     goPage(S.cur, true);
     vp.focus({ preventScroll: true });
+    // botón Atrás del navegador / gesto de volver del iPad = salir del modo libro
+    S.hist = false;
+    try { history.pushState({ nsvBook: 1 }, ''); S.hist = true; } catch (e) { }
+    S.onFs = () => { if (!S) return; S.fs = !!(document.fullscreenElement || document.webkitFullscreenElement); syncFs(); };
+    document.addEventListener('fullscreenchange', S.onFs); document.addEventListener('webkitfullscreenchange', S.onFs);
+    // preguntar por la pantalla completa (si no lo ha recordado)
+    let pref = null; try { pref = localStorage.getItem('nsvFullscreen'); } catch (e) { }
+    if (opts.askFull === false || pref === 'no') hideBarSoon();
+    else if (pref === 'yes') { askShown(false); enterFull(); }
+    else askShown(true);
+  }
+  function autoMode() { const w = window.innerWidth, h = window.innerHeight; if (w < 600) return 'single'; return w > h ? 'double' : 'single'; }
+  function askShown(on) {
+    const a = $('#bkAsk', S.root); a.hidden = !on;
+    if (!on) return;
+    a.querySelectorAll('[data-ask]').forEach(b => b.onclick = () => {
+      const yes = b.dataset.ask === 'yes';
+      try { if ($('#bkAskMem', S.root).checked) localStorage.setItem('nsvFullscreen', yes ? 'yes' : 'no'); } catch (e) { }
+      a.hidden = true; if (yes) enterFull(); else hideBarSoon();
+    });
+  }
+  /* ---------- pantalla completa / modo inmersivo ---------- */
+  function fsSupported() { const el = S.root; return !!(document.fullscreenEnabled || document.webkitFullscreenEnabled) && !!(el.requestFullscreen || el.webkitRequestFullscreen); }
+  async function enterFull() {
+    const el = S.root;
+    if (fsSupported()) {
+      try { if (el.requestFullscreen) await el.requestFullscreen({ navigationUI: 'hide' }); else await el.webkitRequestFullscreen(); S.fs = true; }
+      catch (e) { S.fs = false; }
+    }
+    if (!S.fs) S.imm = true;   // iPhone u otros sin pantalla completa nativa: modo inmersivo
+    syncFs(); hideBarSoon(1200);
+  }
+  function exitFull() {
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => { });
+    else if (document.webkitFullscreenElement) document.webkitExitFullscreen();
+    S.fs = false; S.imm = false; syncFs(); showBar();
+  }
+  function syncFs() {
+    if (!S) return;
+    const on = S.fs || S.imm;
+    S.root.classList.toggle('bk-imm', on);
+    const b = S.root.querySelector('[data-a=full]'); if (b) { b.classList.toggle('on', on); b.title = on ? 'Salir de pantalla completa' : 'Pantalla completa (F)'; }
+    setTimeout(() => S && S.onResize && S.onResize(), 60);
+  }
+  /* ---------- barra que se oculta sola ---------- */
+  function showBar() {
+    if (!S) return; S.barOn = true; S.root.classList.remove('bk-hidebar'); hideBarSoon();
+  }
+  function hideBar() {
+    if (!S) return;
+    const q = $('#bkQ', S.root);
+    if (document.activeElement === q || !$('#bkRes', S.root).hidden || !$('#bkAsk', S.root).hidden || document.activeElement === $('#bkPg', S.root)) { hideBarSoon(); return; }
+    S.barOn = false; S.root.classList.add('bk-hidebar');
+  }
+  function hideBarSoon(ms) { if (!S) return; clearTimeout(S.barT); S.barT = setTimeout(hideBar, ms || 3500); }
+  function toggleBar() { if (S.barOn) hideBar(); else showBar(); }
+  function pill() {
+    if (!S || S.barOn) return;
+    const p = $('#bkPill', S.root); const sp = S.mode === 'double' ? spreads()[spreadOf(S.cur)] : [S.cur];
+    p.textContent = (sp.length > 1 ? `${sp[0] + 1}-${sp[1] + 1}` : sp[0] + 1) + ' / ' + S.n; p.hidden = false;
+    clearTimeout(S.pillT); S.pillT = setTimeout(() => { p.hidden = true; }, 1400);
   }
   function close() {
     if (!S) return;
@@ -122,8 +195,14 @@
     if (document.fullscreenElement) document.exitFullscreen().catch(() => { });
     window.removeEventListener('keydown', onKey, true);
     window.removeEventListener('resize', S.onResize);
+    document.removeEventListener('fullscreenchange', S.onFs); document.removeEventListener('webkitfullscreenchange', S.onFs);
+    document.removeEventListener('click', S.onDocClick, true);
+    if (document.webkitFullscreenElement && document.webkitExitFullscreen) try { document.webkitExitFullscreen(); } catch (e) { }
+    clearTimeout(S.barT); clearTimeout(S.pillT);
+    const hadHist = S.hist;
     S.root.remove(); document.documentElement.classList.remove('bk-open');
     S = null;
+    if (hadHist) { try { pendingBack++; history.back(); } catch (e) { pendingBack = Math.max(0, pendingBack - 1); } }
   }
 
   /* ---------- geometría ---------- */
@@ -132,7 +211,7 @@
     return Array.from({ length: S.n }, (_, i) => [i]);
   }
   function spreadOf(i) { const sp = spreads(); return sp.findIndex(s => s.includes(i)); }
-  function avail() { return { w: S.vp.clientWidth - (S.mode === 'scroll' ? 24 : 32), h: S.vp.clientHeight - (S.mode === 'scroll' ? 0 : 32) }; }
+  function avail() { const pad = S.mode === 'scroll' ? 24 : (window.innerWidth < 900 ? 12 : 28); return { w: S.vp.clientWidth - pad, h: S.vp.clientHeight - (S.mode === 'scroll' ? 0 : pad) }; }
   function baseScale() {
     const a = avail();
     if (S.mode === 'scroll') return Math.min(a.w, 1100) / PW;
@@ -146,9 +225,11 @@
     const s = baseScale() * S.z, w = Math.round(PW * s), h = Math.round(PH * s);
     S.pw = w; S.ph = h;
     if (S.mode === 'scroll') {
+      st.style.padding = `calc(64px + env(safe-area-inset-top)) 12px calc(24px + env(safe-area-inset-bottom))`;
       for (let i = 0; i < S.n; i++) st.appendChild(pageEl(i, w, h));
     } else {
       const sp = spreads()[spreadOf(S.cur)] || [0];
+      S.stage.style.padding = (window.innerWidth < 900 ? 6 : 14) + 'px';
       const wrap = document.createElement('div'); wrap.className = 'bk-spread';
       for (const i of sp) wrap.appendChild(pageEl(i, w, h));
       st.appendChild(wrap);
@@ -274,9 +355,10 @@
   function step(d) {
     if (S.mode === 'scroll') { const o = S.pages[Math.max(0, Math.min(S.n - 1, S.cur + d))]; S.vp.scrollTo({ top: o.el.offsetTop - 12, behavior: 'smooth' }); return; }
     const sp = spreads(); const k = spreadOf(S.cur) + d; if (k < 0 || k >= sp.length) return;
-    S.cur = sp[k][0]; layoutPages(); S.vp.scrollTo(0, 0); updateHeader();
+    S.cur = sp[k][0]; layoutPages(); S.vp.scrollTo(0, 0); updateHeader(); pill();
   }
-  function setMode(m) {
+  function setMode(m, isAuto) {
+    if (!isAuto) S.auto = false;
     const keep = S.cur; S.mode = m; S.z = 1;
     S.root.querySelectorAll('[data-m]').forEach(b => b.classList.toggle('on', b.dataset.m === m));
     layoutPages(); goPage(keep, true);
@@ -385,7 +467,8 @@
   function onKey(e) {
     if (!S) return;
     const t = e.target; const typing = t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA');
-    if (e.key === 'Escape') { if (typing) { t.blur(); return; } if (!document.fullscreenElement) { e.preventDefault(); close(); } return; }
+    if (e.key === 'Escape') { if (typing) { t.blur(); return; } if (document.fullscreenElement || document.webkitFullscreenElement) return; e.preventDefault(); if (S.imm) { exitFull(); return; } close(); return; }
+    showBar();
     if (typing) return;
     const k = e.key;
     if (k === 'ArrowRight' || k === 'PageDown' || (k === ' ' && S.mode !== 'scroll')) { if (S.z > 1.01 && k === 'ArrowRight' && S.vp.scrollLeft + S.vp.clientWidth < S.vp.scrollWidth - 2) return; e.preventDefault(); step(1); }
@@ -398,13 +481,7 @@
     else if (k === '0') { e.preventDefault(); zoomTo(1); }
     else if (k === 'f' || k === 'F') { e.preventDefault(); fullscreen(); }
   }
-  function fullscreen() {
-    const el = S.root;
-    if (document.fullscreenElement) { document.exitFullscreen().catch(() => { }); return; }
-    if (el.requestFullscreen) el.requestFullscreen().catch(() => el.classList.toggle('bk-immersive'));
-    else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
-    else el.classList.toggle('bk-immersive');   // iPhone: modo inmersivo
-  }
+  function fullscreen() { if (S.fs || S.imm) exitFull(); else enterFull(); }
   function bindUI() {
     const R = S.root, vp = S.vp;
     R.querySelectorAll('[data-m]').forEach(b => { b.classList.toggle('on', b.dataset.m === S.mode); b.onclick = () => setMode(b.dataset.m); });
@@ -423,9 +500,20 @@
     const q = $('#bkQ', R); let qt;
     q.oninput = () => { clearTimeout(qt); qt = setTimeout(() => search(q.value), 160); };
     q.onkeydown = e => { if (e.key === 'Enter') { const b = R.querySelector('#bkRes button'); if (b) b.click(); } };
-    document.addEventListener('click', e => { if (S && !e.target.closest('.bk-search')) $('#bkRes', S.root).hidden = true; }, true);
+    S.onDocClick = e => { if (S && !e.target.closest('.bk-search')) $('#bkRes', S.root).hidden = true; };
+    document.addEventListener('click', S.onDocClick, true);
+    // la barra se mantiene visible mientras se usa
+    $('#bkBar', R).addEventListener('pointerdown', () => { clearTimeout(S.barT); }, true);
+    $('#bkBar', R).addEventListener('pointerup', () => hideBarSoon(), true);
+    R.querySelector('.bk-back').addEventListener('pointerdown', e => e.stopPropagation());
     window.addEventListener('keydown', onKey, true);
-    S.onResize = () => { if (!S) return; clearTimeout(S.rz); S.rz = setTimeout(() => { if (S.mode === 'scroll') { const k = S.cur; layoutPages(); goPage(k, true); } else layoutPages(); }, 120); };
+    R.addEventListener('mousemove', e => { if (S && e.clientY < 90) showBar(); }, { passive: true });
+    S.onResize = () => { if (!S) return; clearTimeout(S.rz); S.rz = setTimeout(() => {
+      if (!S) return;
+      if (S.auto && S.mode !== 'scroll') { const m = autoMode(); if (m !== S.mode) { setMode(m, true); return; } }
+      if (S.mode === 'scroll') { const k = S.cur; layoutPages(); goPage(k, true); } else { S.z = 1; layoutPages(); }
+    }, 140); };
+    window.addEventListener('orientationchange', S.onResize);
     window.addEventListener('resize', S.onResize);
     vp.addEventListener('scroll', () => schedule(), { passive: true });
     // rueda: ctrl/⌘ + rueda (o pellizco del trackpad) = zoom; sin zoom en modo página = pasar página
@@ -434,51 +522,86 @@
       if (e.ctrlKey || e.metaKey) { e.preventDefault(); const r = vp.getBoundingClientRect(); zoomTo(S.z * Math.exp(-e.deltaY * 0.0025), e.clientX - r.left, e.clientY - r.top); return; }
       if (S.mode !== 'scroll' && S.z <= 1.01) { e.preventDefault(); const now = Date.now(); if (now - wheelLock < 420 || Math.abs(e.deltaY) + Math.abs(e.deltaX) < 8) return; wheelLock = now; step((Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) > 0 ? 1 : -1); }
     }, { passive: false });
-    // gestos táctiles: deslizar para pasar página, pellizcar para ampliar, doble toque para ampliar
-    const pts = new Map(); let pinch = null, swipe = null, lastTap = 0;
+    // gestos: deslizar (la página sigue al dedo) para pasar, pellizcar con dos dedos para ampliar y mover,
+    // doble toque para ampliar, toque simple para mostrar u ocultar la barra
+    const pts = new Map(); let pinch = null, drag = null, lastTap = 0, tapT = null;
+    const canSwipe = () => S.mode !== 'scroll' && S.z <= 1.01;
     vp.addEventListener('pointerdown', e => {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (e.target.closest('.bk-bar,.bk-back,.bk-ask')) return;
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pts.size === 2) {
         const [a, b] = [...pts.values()]; const r = vp.getBoundingClientRect();
-        pinch = { d0: Math.hypot(a.x - b.x, a.y - b.y), z0: S.z, cx: (a.x + b.x) / 2 - r.left, cy: (a.y + b.y) / 2 - r.top, sc: 1 };
-        S.stage.style.transformOrigin = `${vp.scrollLeft + pinch.cx}px ${vp.scrollTop + pinch.cy}px`; swipe = null;
+        if (drag && drag.moved) { S.stage.style.transition = ''; S.stage.style.transform = ''; }
+        drag = null; clearTimeout(tapT);
+        pinch = { d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, z0: S.z, cx: (a.x + b.x) / 2 - r.left, cy: (a.y + b.y) / 2 - r.top, mx: 0, my: 0, sc: 1 };
+        S.stage.style.transition = '';
+        S.stage.style.transformOrigin = `${vp.scrollLeft + pinch.cx}px ${vp.scrollTop + pinch.cy}px`;
       } else if (pts.size === 1) {
-        swipe = { x: e.clientX, y: e.clientY, t: Date.now(), sl: vp.scrollLeft, st: vp.scrollTop, mouse: e.pointerType === 'mouse' };
+        drag = { x: e.clientX, y: e.clientY, t: Date.now(), sl: vp.scrollLeft, st: vp.scrollTop, mouse: e.pointerType === 'mouse', moved: false, horiz: null };
       }
     });
     vp.addEventListener('pointermove', e => {
       if (!pts.has(e.pointerId)) return;
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pinch && pts.size === 2) {
-        const [a, b] = [...pts.values()];
+        const [a, b] = [...pts.values()]; const r = vp.getBoundingClientRect();
         const sc = Math.max(MINZ / pinch.z0, Math.min(MAXZ / pinch.z0, Math.hypot(a.x - b.x, a.y - b.y) / pinch.d0));
-        pinch.sc = sc; S.stage.style.transform = `scale(${sc})`;
-      } else if (swipe && swipe.mouse && S.z > 1.01) { // arrastrar con ratón para mover la página ampliada
-        vp.scrollLeft = swipe.sl - (e.clientX - swipe.x); vp.scrollTop = swipe.st - (e.clientY - swipe.y); vp.classList.add('grab');
+        pinch.sc = sc; pinch.mx = (a.x + b.x) / 2 - r.left - pinch.cx; pinch.my = (a.y + b.y) / 2 - r.top - pinch.cy;
+        S.stage.style.transform = `translate(${pinch.mx}px,${pinch.my}px) scale(${sc})`;
+        return;
+      }
+      if (!drag) return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (!drag.moved && Math.hypot(dx, dy) > 8) { drag.moved = true; drag.horiz = Math.abs(dx) > Math.abs(dy); clearTimeout(tapT); }
+      if (!drag.moved) return;
+      if (canSwipe() && !drag.mouse && drag.horiz) {
+        // la doble página sigue al dedo
+        const atEnd = (dx < 0 && spreadOf(S.cur) >= spreads().length - 1) || (dx > 0 && spreadOf(S.cur) <= 0);
+        S.stage.style.transition = ''; S.stage.style.transform = `translateX(${atEnd ? dx * 0.25 : dx}px)`;
+      } else if (drag.mouse && S.z > 1.01) {
+        vp.scrollLeft = drag.sl - dx; vp.scrollTop = drag.st - dy; vp.classList.add('grab');
       }
     });
     const end = e => {
       if (!pts.has(e.pointerId)) return;
-      const p0 = pts.get(e.pointerId); pts.delete(e.pointerId);
-      if (pinch && pts.size < 2) {
-        const z = pinch.z0 * pinch.sc; const { cx, cy } = pinch; pinch = null;
-        S.stage.style.transform = ''; S.stage.style.transformOrigin = '';
-        zoomTo(z, cx, cy); swipe = null; return;
+      pts.delete(e.pointerId);
+      if (pinch) {
+        if (pts.size < 2) {
+          const z = pinch.z0 * pinch.sc, { cx, cy, mx, my } = pinch; pinch = null;
+          S.stage.style.transform = ''; S.stage.style.transformOrigin = '';
+          zoomTo(z < 1.06 && z > 0.94 ? 1 : z, cx, cy);
+          vp.scrollLeft -= mx; vp.scrollTop -= my;
+          drag = null; lastTap = 0;
+        }
+        return;
       }
       vp.classList.remove('grab');
-      if (swipe && pts.size === 0) {
-        const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y, dt = Date.now() - swipe.t;
-        if (!swipe.mouse && S.mode !== 'scroll' && S.z <= 1.01 && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.4 && dt < 700) step(dx < 0 ? 1 : -1);
-        else if (Math.abs(dx) < 8 && Math.abs(dy) < 8) {
-          const now = Date.now();
-          if (now - lastTap < 320) { const r = vp.getBoundingClientRect(); zoomTo(S.z > 1.01 ? 1 : 2.2, e.clientX - r.left, e.clientY - r.top); lastTap = 0; }
-          else lastTap = now;
-        }
-        swipe = null;
+      if (!drag || pts.size) return;
+      const d = drag; drag = null;
+      const dx = e.clientX - d.x, dy = e.clientY - d.y, dt = Math.max(1, Date.now() - d.t);
+      if (d.moved && canSwipe() && !d.mouse && d.horiz) {
+        const W = vp.clientWidth, fast = Math.abs(dx) / dt > 0.45;
+        const dir = dx < 0 ? 1 : -1, k = spreadOf(S.cur) + dir, ok = k >= 0 && k < spreads().length;
+        if (ok && (Math.abs(dx) > W * 0.18 || (fast && Math.abs(dx) > 30))) {
+          S.stage.style.transition = 'transform .18s ease-out'; S.stage.style.transform = `translateX(${-dir * W}px)`;
+          setTimeout(() => {
+            if (!S) return;
+            S.stage.style.transition = ''; S.stage.style.transform = `translateX(${dir * W * 0.35}px)`;
+            step(dir);
+            requestAnimationFrame(() => { if (!S) return; S.stage.style.transition = 'transform .2s ease-out'; S.stage.style.transform = ''; setTimeout(() => { if (S) S.stage.style.transition = ''; }, 220); });
+          }, 170);
+        } else { S.stage.style.transition = 'transform .2s ease-out'; S.stage.style.transform = ''; setTimeout(() => { if (S) S.stage.style.transition = ''; }, 220); }
+        return;
+      }
+      if (!d.moved) {
+        const now = Date.now(), r = vp.getBoundingClientRect();
+        if (now - lastTap < 320) { clearTimeout(tapT); lastTap = 0; zoomTo(S.z > 1.01 ? 1 : 2.2, e.clientX - r.left, e.clientY - r.top); }
+        else { lastTap = now; tapT = setTimeout(() => { if (S) toggleBar(); }, 330); }
       }
     };
-    vp.addEventListener('pointerup', end); vp.addEventListener('pointercancel', end);
+    vp.addEventListener('pointerup', end); vp.addEventListener('pointercancel', e => { if (drag && drag.moved) { S.stage.style.transition = 'transform .2s'; S.stage.style.transform = ''; } end(e); });
+    vp.addEventListener('scroll', () => { if (S && S.barOn && S.mode === 'scroll') hideBarSoon(1500); }, { passive: true });
     // Safari (gesturestart) — evitar el zoom de la página entera
     ['gesturestart', 'gesturechange'].forEach(t => vp.addEventListener(t, e => e.preventDefault(), { passive: false }));
   }
