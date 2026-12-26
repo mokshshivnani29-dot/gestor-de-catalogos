@@ -290,7 +290,5 @@ html.bk-open,html.bk-open body{overflow:hidden}
 .bk-b.bk-lbl{width:auto!important;min-width:0;padding:0 12px;font:600 13px system-ui,-apple-system,sans-serif;letter-spacing:normal;white-space:nowrap}
 .where{margin:0 0 8px;font-size:13.5px}.where .wcats{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.where .chip{font-weight:700}.where .chip:not(.ok){opacity:.55}
 
-/* ---- hoja que pasa ---- */
-.bk-flip{position:fixed;z-index:5;pointer-events:none}
 .bk-gap{flex:none}
 .bk-spread.solo{box-shadow:none}.bk-spread.solo .bk-pg{box-shadow:0 18px 50px rgba(0,0,0,.45)}

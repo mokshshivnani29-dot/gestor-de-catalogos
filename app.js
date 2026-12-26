@@ -1,7 +1,7 @@
 /* Nathsiv · Gestor de catálogos — aplicación */
 'use strict';
 (function () {
-const APP_VER = '1.5.0';
+const APP_VER = '1.5.1';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
