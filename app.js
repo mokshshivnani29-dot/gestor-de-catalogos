@@ -1,7 +1,7 @@
 /* Nathsiv · Gestor de catálogos — aplicación */
 'use strict';
 (function () {
-const APP_VER = '1.4.0';
+const APP_VER = '1.4.1';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -566,7 +566,8 @@ async function openEditor(id, cand, onSave, auto) {
     $$('#edEan input[type=text], #edPr input[type=text]').forEach(i => { i.placeholder = 'Escribir a mano'; });
     const pend = ['brand', 'codes', 'sec', 'desc', 'caja'].filter(k => CONF[k] === 'check' || CONF[k] === 'none');
     const NAME = { brand: 'marca', codes: 'modelo', sec: 'categoría/sección', desc: 'descripción', caja: 'caja' };
-    box.innerHTML = `<div class="af${r.dupId ? ' dup' : ''}"><b>${r.dupId ? 'Posible artículo repetido.' : 'Datos rellenados desde la foto.'}</b> ${pend.length ? 'Revisa lo marcado: ' + pend.map(k => NAME[k]).join(', ') + '.' : 'Todo coincide con el catálogo.'} El precio y el EAN se escriben a mano.
+    const whereBlk = r.dupId ? whereHtml(r.dupId, 'Ya está en los catálogos:') : r.near ? whereHtml(r.near, 'No está en los catálogos. El más parecido es') : '<div class="where"><b>No está en ningún catálogo.</b> Es un artículo nuevo.</div>';
+    box.innerHTML = `<div class="af${r.dupId ? ' dup' : ''}">${whereBlk}<b>${r.dupId ? 'Posible artículo repetido.' : 'Datos rellenados desde la foto.'}</b> ${pend.length ? 'Revisa lo marcado: ' + pend.map(k => NAME[k]).join(', ') + '.' : 'Todo coincide con el catálogo.'} El precio y el EAN se escriben a mano.
       ${r.dupId || r.near ? `<div style="margin-top:6px"><button class="btn sm" id="afOpen" type="button">${r.dupId ? 'Abrir el artículo existente' : 'Abrir el artículo parecido (nº ' + (D.map.get(r.near) || {}).n + ')'}</button></div>` : ''}
       <details><summary>Cómo se ha rellenado</summary><ul>${r.notes.map(n => `<li>${esc(n)}</li>`).join('')}${r.text ? `<li>Texto leído: «${esc(r.text.slice(0, 220))}${r.text.length > 220 ? '…' : ''}»</li>` : ''}</ul></details></div>`;
     if ((r.dupId || r.near) && $('#afOpen')) $('#afOpen').onclick = () => { closeModal(); openEditor(r.dupId || r.near); };
@@ -624,6 +625,18 @@ async function openEditor(id, cand, onSave, auto) {
       buildIndex(); await saveDraft(); renderProducts(); toast('Cambio preparado. Confírmalo en Revisión.');
     }
   };
+}
+function whereIs(id) {
+  const p = D.map.get(id); if (!p) return null; const prods = prodsOf(D); const out = [];
+  for (const k of KEYS) { if (!p[INK[k]]) continue; let pg = null; try { pg = NSEngine.pagesOf(k, BASE, prods).map.get(id) || null; } catch (e) { } out.push({ k, name: KNAME[k], pg }); }
+  return { p, out };
+}
+function whereHtml(id, title) {
+  const w = whereIs(id); if (!w) return '';
+  const code = (w.p.codes[0] || {}).t || '';
+  return `<div class="where"><b>${title}</b> nº ${w.p.n} · ${esc(code)}${w.p.sec ? ' · ' + esc(w.p.sec) : ''}
+    <div class="wcats">${KEYS.map(k => { const o = w.out.find(x => x.k === k); return `<span class="chip ${o ? 'ok' : ''}">${o ? '✓' : '✗'} ${KNAME[k]}${o && o.pg ? ' · pág. ' + o.pg : ''}</span>`; }).join('')}</div>
+    ${w.out.length ? '' : '<div class="small muted">Existe en la base pero no está en ningún catálogo.</div>'}</div>`;
 }
 async function newFromPhoto(f) {
   let k; try { k = await storeImage(f, 'u/'); } catch (e) { return toast('No se pudo abrir la foto: ' + (e.message || e), 5000); }
@@ -1062,8 +1075,9 @@ function renderStage() {
           <label>Sección<input data-k="sec" value="${esc(c.sec || '')}"></label>
           <label style="grid-column:1/-1">Descripción<textarea data-k="desc">${esc(c.desc.map(x => x.t).join('\n'))}</textarea></label>
         </div>
+        ${c._af ? (c._af.dupId ? whereHtml(c._af.dupId, 'Ya está en los catálogos:') : '<div class="where"><b>No está en ningún catálogo.</b> Es nuevo.</div>') : ''}
         ${c._af ? `<div class="dup" style="background:#FFF8EC;border-color:#E7D3AE">Rellenado desde la foto${c.pend ? ' · revisa: ' + c.pend.map(k => ({ brand: 'marca', codes: 'modelo', sec: 'sección', desc: 'descripción', caja: 'caja' })[k]).join(', ') : ''}. Precio y EAN a mano.</div>` : ''}
-        ${c._photoOnly && !c._af ? (c._target ? `<div class="dup" style="background:var(--okBg);border-color:#BFD8BC">Foto para nº ${D.map.get(c._target).n} · ${esc(D.map.get(c._target).codes[0].t)} — sustituirá la foto actual.</div>` : `<div class="dup">No hay ningún artículo con el código «${esc(c.codes[0].t)}». Se creará un artículo nuevo; completa sus datos.</div>`) : ''}
+        ${c._photoOnly && !c._af ? (c._target ? `<div class="dup" style="background:var(--okBg);border-color:#BFD8BC">Foto para nº ${D.map.get(c._target).n} · ${esc(D.map.get(c._target).codes[0].t)} — sustituirá la foto actual.${whereHtml(c._target, 'Está en:')}</div>` : `<div class="dup">No hay ningún artículo con el código «${esc(c.codes[0].t)}». Se creará un artículo nuevo; completa sus datos.</div>`) : ''}
         ${d ? `<div class="dup">Ya existe: <b>${esc(d.codes.map(x => x.t).join(' / '))}</b> nº ${d.n} en ${catalogsOf(d).map(k => KNAME[k]).join(', ') || 'ningún catálogo'}.
           <select data-dup><option value="upd">Actualizar existente</option>${catalogsOf(d).length < 3 ? '<option value="cats">Añadir a los catálogos que faltan</option><option value="both">Actualizar y añadir</option>' : ''}<option value="skip">Omitir</option></select></div>` : ''}
         <div class="row gap" style="margin-top:6px"><button class="btn sm link" data-ed>Edición completa</button><button class="btn sm link" data-rm>Quitar</button></div></div>`;
